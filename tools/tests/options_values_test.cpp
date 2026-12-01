@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Santiago Quiroz Upegui and the gow2-recomp contributors
 // Host-side checks for the SDK-free PC Options text conversions.
 #include "gow2_options_values_text.h"
+#include "gow2_preloading_options.h"
 
 #include <cstdio>
 #include <string>
@@ -192,6 +193,14 @@ void TestHostOkTexts() {
 }
 
 int main() {
+  for (const auto id : {"gow2_precache_budget_mb", "gow2_precache_startup_ms"}) {
+    Expect(rex::glue::options::CanEditPreloadingOption(id, "true"), "enabled preloading accepts budget editing");
+    for (const auto state : {"false", "", "invalid"})
+      Expect(!rex::glue::options::CanEditPreloadingOption(id, state), "disabled or unavailable preloading rejects budget editing");
+  }
+  Expect(rex::glue::options::CanEditPreloadingOption("gow2_adaptive_precache", "false"), "the preloading switch stays editable");
+  Expect(rex::glue::options::CanEditPreloadingOption("vsync", "false"), "unrelated controls stay editable");
+
   TestWindowParsing();
   TestMemoryParsing();
   TestWindowMapping();

@@ -235,7 +235,7 @@ int CountPage(options::Page page) {
 
 void TestCounts() {
   Expect(CountTab(options::Tab::kDisplay) == 15, "display has 15 rows including the aspect ratio, HDR and its brightness settings, the menu size, keep 16:9 shape and the frame counter");
-  Expect(CountTab(options::Tab::kGraphics) == 55, "graphics has 55 rows including frame generation, keep original menus, the graphics API, renderer, draw source, anti-aliasing, quality heading, preset, render scale, 24 settings, texture pack, its folder and the pack builder");
+  Expect(CountTab(options::Tab::kGraphics) == 58, "graphics has 58 rows including frame generation, keep original menus, the graphics API, renderer, draw source, anti-aliasing, quality heading, preset, render scale, 24 settings, texture pack, its folder, the pack builder and three preloading controls");
   Expect(CountTab(options::Tab::kControls) == 12, "controls has 12 rows (controller buttons page added)");
   Expect(CountTab(options::Tab::kTouch) == 6, "touch has 6 rows");
   Expect(CountTab(options::Tab::kMultiplayer) == 17, "multiplayer has 17 rows including friendly fire, Go to player 1 and its key and controller rows, and players 3+ dying ends the game");
@@ -621,7 +621,26 @@ void TestLanguageRows() {
   }
 }
 
+void TestPreloadingRows() {
+  for (const auto id : {"gow2_adaptive_precache", "gow2_precache_budget_mb", "gow2_precache_startup_ms"}) {
+    const auto* row = options::FindSetting(id);
+    Expect(row != nullptr, "preloading row exists");
+    if (!row) continue;
+    Expect(row->platforms == options::kWindows, "preloading is Windows only");
+    Expect(row->apply == options::Apply::kRestart, "preloading requires restart");
+    Expect(row->visible_if_id == "gpu_backend" && row->visible_if_value == "!vulkan", "preloading is hidden on Vulkan");
+    const bool budget = row->kind == options::Kind::kNumber;
+    Expect(row->advanced == budget, "only the budgets require advanced options");
+    if (budget) Expect(!row->disabled_help_en.empty() && !row->disabled_help_es.empty(), "disabled budgets explain how to enable them");
+  }
+  const auto* time = options::FindSetting("gow2_precache_startup_ms");
+  if (time) Expect(time->unit == " s" && time->display_scale == 0.001 && time->min == 100 && time->max == 10000, "startup uses seconds without changing the runtime milliseconds range");
+  const auto* memory = options::FindSetting("gow2_precache_budget_mb");
+  if (memory) Expect(memory->unit == " MiB" && memory->min == 64 && memory->max == 3072, "memory uses runtime bounds and explicit units");
+}
+
 int main() {
+  TestPreloadingRows();
   try {
     TestIdsUnique();
     TestFindSetting();

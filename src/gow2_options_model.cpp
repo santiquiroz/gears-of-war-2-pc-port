@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Santiago Quiroz Upegui and the gow2-recomp contributors
 // Implements pure menu navigation and value presentation without platform dependencies.
 #include "gow2_options_model.h"
+#include "gow2_preloading_options.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,11 @@
 
 namespace rex::glue::options {
 namespace {
+
+bool IsDisabled(const Setting& setting, const Values& values, const Context& ctx) {
+  return ctx.disabled.contains(setting.id) ||
+         !CanEditPreloadingOption(setting.id, values.Get("gow2_adaptive_precache"));
+}
 
 bool NeedSatisfied(Need need, const Context& ctx) {
   switch (need) {
@@ -164,6 +170,7 @@ bool SetValue(State& state, std::string_view id, std::string_view value, Values&
 
 Outcome ChangeValue(State& state, const Setting& s, std::string_view value,
                     const std::vector<Setting>& catalog, Values& values, const Context& ctx) {
+  if (IsDisabled(s, values, ctx)) return {};
   const std::string id(s.id);
   const auto previous = values.Get(id);
   const auto previously_touched = state.touched;
@@ -223,7 +230,7 @@ std::string_view ActionForPage(Page page) {
 
 Outcome AcceptAction(State& state, const Setting& s, const std::vector<Setting>& catalog,
                      const Values& values, const Context& ctx) {
-  if (ctx.disabled.contains(s.id)) return {};
+  if (IsDisabled(s, values, ctx)) return {};
   if (s.id == "quit_game") {
     state.prompt = Prompt::kQuit;
     state.prompt_choice = 1;
@@ -497,11 +504,12 @@ std::vector<RowView> Rows(const State& state, const std::vector<Setting>& catalo
     view.setting = s;
     view.value_text = FormatValue(*s, value, ctx);
     view.selectable = Selectable(*s);
-    view.disabled = ctx.disabled.contains(s->id);
+    view.disabled = IsDisabled(*s, values, ctx);
     view.selected = view.selectable && index == state.row;
     view.changed = s->kind != Kind::kInfo && s->kind != Kind::kAction && Differs(state.opened, s->id, value);
     view.restart_pending = Pending(state, *s, value);
     SetStepAvailability(view, value, ctx);
+    if (view.disabled) view.can_decrease = view.can_increase = false;
     views.push_back(view);
   }
   return views;
@@ -523,7 +531,7 @@ std::string_view CurrentHelp(const State& state, const std::vector<Setting>& cat
                              const Values& values, const Context& ctx) {
   const auto* s = SelectedSetting(state, catalog, values, ctx);
   if (!s) return {};
-  return ctx.disabled.contains(s->id) ? DisabledHelp(*s, ctx.lang) : Help(*s, ctx.lang);
+  return IsDisabled(*s, values, ctx) ? DisabledHelp(*s, ctx.lang) : Help(*s, ctx.lang);
 }
 
 }
