@@ -8,7 +8,7 @@ Each phase keeps the previous one working.
 - [x] Retail `default.xex` recompiles, builds and boots; title screen, main menu, campaign intro.
 - [x] Act 1 loads and runs in real time (input race in the runtime fixed with the XAM input guard).
 - [x] First level playable with the keyboard (Act 1, early).
-- [ ] The whole campaign (solo and split-screen co-op).
+- [x] The whole campaign (solo and split-screen co-op): finished start to finish by two players (issues #45 and #8).
 - [x] Saves, profile settings and achievements in any folder: `gow2_save_dir` (`saves` next to
       the executable for a portable install, or a cloud-synced folder; [docs/SAVES.md](docs/SAVES.md)).
 - [x] Keyboard and mouse that feel native (0.2.5, contributed by JollyRoger606: keys reach the engine as PC keys while a level is played, with live rebinding). Mouse aiming now goes through the engine's own PC
@@ -23,12 +23,13 @@ Each phase keeps the previous one working.
       triggers and sticks still follow the game's own layouts).
 - [ ] Title Update 6 support (`patch_file_path` for the `.xexp`), which Road to Ruin and
       later multiplayer fixes need.
-- [ ] Horde and versus over System Link (LAN). A friend of the project reports he already
+- [x] Horde and versus over System Link (LAN): two copies on one PC played Warzone and Horde wave 1 on
+      Avalanche on 2026-10-22 (SDK patches 0049 and 0050). A friend of the project reports he already
       added System Link to a Gears port; find out which one and whether it can be reused.
       System Link itself works for campaign co-op: ReXGlue 0.10.0.9 stubbed it (XGI sessions
       returned success without state, `XNetGetTitleXnAddr` advertised loopback), and SDK patches
       0010 and 0011 add sessions, real XNet addresses and the port remap
-      ([docs/NETWORK_PLAY.md](docs/NETWORK_PLAY.md)). Horde and versus have not been tried. GrizzlyOne95's
+      ([docs/NETWORK_PLAY.md](docs/NETWORK_PLAY.md)). GrizzlyOne95's
       [LAN co-op audit](https://github.com/GrizzlyOne95/gears-judgement-recomp/blob/main/docs/LAN_COOP_NETWORK_AUDIT.md)
       for Judgment lays out the trace -> session service -> replication milestones.
 - [ ] Stability: no unregistered-function FATALs in a full playthrough (hints complete),
@@ -90,8 +91,8 @@ port reached more platforms and added features.
 
 Good places to start for contributors (see [CONTRIBUTING.md](CONTRIBUTING.md); open an issue first so two people do not take the same one):
 
-- **Full campaign play-through.** Play acts 2-5 and report or fix what breaks: unregistered-function FATALs (add hints, see "Finding the functions codegen misses" in the README), crashes, rendering bugs. This is the main gap to retail parity.
-- **Horde and versus over System Link.** Never tried; campaign co-op works through patches 0010-0012.
+- **Campaign play-through reports.** Two players have finished acts 1-5 (issues #45 and #8); keep reporting or fixing what breaks: unregistered-function FATALs (add hints, see "Finding the functions codegen misses" in the README), crashes, rendering bugs.
+- **Horde and versus with more than two PCs.** Two copies on one PC work (0.3.0); more players, real LANs and the internet are untested.
 - **Keycap packs without Python.** Players of the release zip cannot run `scripts/build-keycaps.ps1`; generate the pack inside the game (C++) or ship a self-contained tool.
 - **Widescreen on host render targets.** AMD now uses ROV for widescreen (issue #11), which costs about 19 % of GPU time there; making patch 0026's wider EDRAM work on the host render target path would avoid it ([docs/WIDESCREEN_AMD_TESTING.md](docs/WIDESCREEN_AMD_TESTING.md), section 7).
 - **Testing controller remapping on Android** (0.2.7; confirmed on PC with a DualSense in issue #12).

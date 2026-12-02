@@ -388,15 +388,15 @@
       <div class="wrap">
         <div class="section-head">
           <p class="eyebrow">Status</p>
-          <h2 id="status-title">Act 1 is playable. The rest is in progress.</h2>
-          <p class="status__stamp">v0.4.11 · November 2026</p>
+          <h2 id="status-title">The whole campaign is playable.</h2>
+          <p class="status__stamp">v0.4.11 · November 2026 · full campaign (acts 1-5) finished by two players (issues #45 and #8)</p>
         </div>
         <div class="status__grid">
           <div class="panel plate">
             <h3>Works now</h3>
             <ul class="checklist checklist--done" role="list">
               <li>The retail game boots to the menus</li>
-              <li>Act 1 playable with keyboard and mouse or a controller</li>
+              <li>Full campaign (acts 1-5) playable with keyboard and mouse or a controller</li>
               <li>Native 1440p, or 4K internal</li>
               <li>FSR 4 and FSR 3.1 temporal upscaling (opt-in), FSR 1 and CAS</li>
               <li>Campaign co-op for up to four players over System Link (opt-in): four copies on one PC, and a PC with an Android phone on a LAN</li>
@@ -408,9 +408,7 @@
           <div class="panel plate">
             <h3>Not yet</h3>
             <ul class="checklist checklist--todo" role="list">
-              <li>The full campaign: only Act 1 has been played</li>
               <li>Internet play beyond a first test: a phone on mobile data joined a PC host, but no PC friend outside the network has tried yet</li>
-              <li>Horde and Versus over System Link: not tried</li>
               <li>Keyboard keys as a PC game handles them: keys still pass through an emulated controller</li>
               <li>DLSS in the release: NVIDIA's license keeps it out</li>
               <li>Finished Linux and Android versions: both are experimental</li>
@@ -530,13 +528,13 @@
           <details>
             <summary>Can I play the whole campaign?</summary>
             <div class="faq__answer">
-              <p>Not yet. Act 1 is playable; the rest of the campaign has not been played through. The complete campaign is the next goal on the <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/ROADMAP.md">roadmap</a>.</p>
+              <p>Yes. Two players have finished all five acts (issues #45 and #8); every chapter is unlocked in Campaign &gt; Chapter select since 0.4.6.</p>
             </div>
           </details>
           <details>
             <summary>Is there multiplayer, Horde or co-op?</summary>
             <div class="faq__answer">
-              <p>Campaign co-op over System Link is in 0.1.1, off by default. Set <code>net_link_active = true</code> on every player's copy for two players, or <code>gow2_coop_players = 3</code> or <code>4</code> for up to four; everyone needs the same build. Two copies on one PC, and a PC with an Android phone on one network, joined each other's campaign, and four copies on one PC played Act 1 chapter 2 together; with 0.2.0 a phone joined a PC host's lobby again on 2026-10-16. Playing over the internet is experimental: the host opens UDP 14001 and 41000, and friends name the host with <code>net_peers</code>. A phone on mobile data has joined a PC host that way; a PC friend outside the network has not tried yet. Guides: <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/NETWORK_PLAY.md">network play</a>, <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/COOP_N_PLAYERS.md">more than two players</a> and <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/ONLINE.md">playing over the internet</a>. Horde and Versus have not been tried. Split-screen co-op is part of the full-campaign goal.</p>
+              <p>Campaign co-op over System Link is in 0.1.1, off by default. Set <code>net_link_active = true</code> on every player's copy for two players, or <code>gow2_coop_players = 3</code> or <code>4</code> for up to four; everyone needs the same build. Two copies on one PC, and a PC with an Android phone on one network, joined each other's campaign, and four copies on one PC played Act 1 chapter 2 together; with 0.2.0 a phone joined a PC host's lobby again on 2026-10-16. Playing over the internet is experimental: the host opens UDP 14001 and 41000, and friends name the host with <code>net_peers</code>. A phone on mobile data has joined a PC host that way; a PC friend outside the network has not tried yet. Guides: <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/NETWORK_PLAY.md">network play</a>, <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/COOP_N_PLAYERS.md">more than two players</a> and <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/ONLINE.md">playing over the internet</a>. Horde and Versus work over System Link since 0.3.0, and two-player split-screen co-op too; four-player split-screen is still open (issue #35).</p>
             </div>
           </details>
           <details>

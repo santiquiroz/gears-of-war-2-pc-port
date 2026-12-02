@@ -388,15 +388,15 @@
       <div class="wrap">
         <div class="section-head">
           <p class="eyebrow">Estado</p>
-          <h2 id="status-title">El acto 1 se puede jugar. El resto está en progreso.</h2>
-          <p class="status__stamp">v0.4.11 · noviembre de 2026</p>
+          <h2 id="status-title">La campaña completa se puede jugar.</h2>
+          <p class="status__stamp">v0.4.11 · noviembre de 2026 · campaña completa (actos 1-5) terminada por dos jugadores (issues #45 y #8)</p>
         </div>
         <div class="status__grid">
           <div class="panel plate">
             <h3>Ya funciona</h3>
             <ul class="checklist checklist--done" role="list">
               <li>El juego comercial arranca hasta los menús</li>
-              <li>El acto 1 se puede jugar con teclado y mouse o con mando</li>
+              <li>La campaña completa (actos 1-5) se puede jugar con teclado y mouse o con mando</li>
               <li>1440p nativo, o 4K interno</li>
               <li>Reescalado temporal FSR 4 y FSR 3.1 (opcional), FSR 1 y nitidez CAS</li>
               <li>Campaña cooperativa de hasta cuatro jugadores por System Link (opcional): cuatro copias en un mismo PC, y un PC con un teléfono Android en una LAN</li>
@@ -408,9 +408,7 @@
           <div class="panel plate">
             <h3>Todavía no</h3>
             <ul class="checklist checklist--todo" role="list">
-              <li>La campaña completa: solo se ha jugado el acto 1</li>
               <li>El juego por internet más allá de una primera prueba: un teléfono con datos móviles se unió a un PC anfitrión, pero ningún amigo en otro PC fuera de la red lo ha probado</li>
-              <li>Horda y Versus por System Link: sin probar</li>
               <li>Teclas que el juego reciba como en PC: el teclado todavía pasa por un mando emulado</li>
               <li>DLSS en la versión publicada: la licencia de NVIDIA lo deja fuera</li>
               <li>Versiones terminadas para Linux y Android: las dos son experimentales</li>
@@ -530,13 +528,13 @@
           <details>
             <summary>¿Puedo jugar toda la campaña?</summary>
             <div class="faq__answer">
-              <p>Todavía no. El acto 1 se puede jugar; el resto de la campaña aún no se ha jugado de principio a fin. La campaña completa es el siguiente objetivo de la <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/ROADMAP.md">hoja de ruta</a>.</p>
+              <p>Sí. Dos jugadores han terminado los cinco actos (issues #45 y #8); todos los capítulos están desbloqueados en Campaña &gt; Chapter select desde la 0.4.6.</p>
             </div>
           </details>
           <details>
             <summary>¿Hay multijugador, Horda o cooperativo?</summary>
             <div class="faq__answer">
-              <p>La campaña cooperativa por System Link viene en la 0.1.1, apagada por defecto. Pon <code>net_link_active = true</code> en la copia de cada jugador para dos jugadores, o <code>gow2_coop_players = 3</code> o <code>4</code> para hasta cuatro; todos necesitan la misma compilación. Dos copias en un mismo PC, y un PC con un teléfono Android en la misma red, se unieron a la campaña del otro, y cuatro copias en un mismo PC jugaron juntas el capítulo 2 del acto 1; con la 0.2.0 un teléfono volvió a entrar al lobby de un PC anfitrión el 2026-10-16. El juego por internet es experimental: el anfitrión abre UDP 14001 y 41000, y los amigos lo nombran con <code>net_peers</code>. Un teléfono con datos móviles ya se unió así a un PC anfitrión; ningún amigo en otro PC fuera de la red lo ha probado. Guías, en inglés: <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/NETWORK_PLAY.md">juego en red</a>, <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/COOP_N_PLAYERS.md">más de dos jugadores</a> y <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/ONLINE.md">juego por internet</a>. Horda y Versus no se han probado. El cooperativo en pantalla dividida forma parte del objetivo de la campaña completa.</p>
+              <p>La campaña cooperativa por System Link viene en la 0.1.1, apagada por defecto. Pon <code>net_link_active = true</code> en la copia de cada jugador para dos jugadores, o <code>gow2_coop_players = 3</code> o <code>4</code> para hasta cuatro; todos necesitan la misma compilación. Dos copias en un mismo PC, y un PC con un teléfono Android en la misma red, se unieron a la campaña del otro, y cuatro copias en un mismo PC jugaron juntas el capítulo 2 del acto 1; con la 0.2.0 un teléfono volvió a entrar al lobby de un PC anfitrión el 2026-10-16. El juego por internet es experimental: el anfitrión abre UDP 14001 y 41000, y los amigos lo nombran con <code>net_peers</code>. Un teléfono con datos móviles ya se unió así a un PC anfitrión; ningún amigo en otro PC fuera de la red lo ha probado. Guías, en inglés: <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/NETWORK_PLAY.md">juego en red</a>, <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/COOP_N_PLAYERS.md">más de dos jugadores</a> y <a href="https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/ONLINE.md">juego por internet</a>. Horda y Versus funcionan por System Link desde la 0.3.0, y el cooperativo en pantalla dividida para dos jugadores también; la pantalla dividida para cuatro jugadores sigue abierta (issue #35).</p>
             </div>
           </details>
           <details>

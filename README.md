@@ -29,7 +29,7 @@ Leer en español: [README.es.md](README.es.md)
 
 ## Status
 
-- [x] Act 1 playable with keyboard and mouse or a controller
+- [x] Full campaign (acts 1-5) playable with keyboard and mouse or a controller
 - [x] Native high resolution (`resolution_scale` 2 = 1440p, 3 = 4K internal)
 - [x] Community game patches
 - [x] FSR 1 upscaling and CAS sharpening (`present_effect`)
@@ -45,7 +45,7 @@ Leer en español: [README.es.md](README.es.md)
 - [x] Graphics API on PC: Direct3D 12 (default) or Vulkan, experimental (PC Options > Graphics > Graphics API, `gpu_backend`, 0.3.8). On Vulkan the temporal upscalers are not available; FSR 1 and CAS are
 - [x] Install from your own `.iso` on PC (0.3.6) and on Android (0.2.6)
 - [x] Voices and subtitles in separate languages (0.3.7): English, Latin American Spanish or French voices; text in 9 languages ([docs/LANGUAGES.md](docs/LANGUAGES.md))
-- [ ] Full campaign play-through
+- [x] Full campaign play-through: two players finished acts 1-5 (issues #45 and #8)
 - [x] System Link campaign co-op for up to four players (`gow2_coop_players`, off by default): four copies on one PC (loopback), and a PC with an Android phone on one LAN for two players, verified 2026-10-14 and 2026-10-15; Stage 2 (chapter changes, deaths, leave/rejoin, checkpoints, cinematics) verified with four copies on one PC on 2026-10-16; a phone and a PC on 0.2.0 joined one System Link lobby on 2026-10-16; 8 and 10 players are experimental (0.3.0, eight copies joined on one PC)
 - [x] Internet play, experimental (`net_peers`, `net_public_address`, `net_allow_peers`): a phone on mobile data joined a PC-hosted campaign through ports opened by UPnP, verified 2026-10-15; a PC friend outside the network has not been tried yet
 - [x] Co-op friendly fire and Go to player 1 (0.4.2, campaign co-op): players can hurt each other only while every player turns on PC Options > Multiplayer > Friendly fire (co-op), and only between human players; Go to player 1 (same menu) moves a stuck guest next to player 1 ([docs/PC_OPTIONS.md](docs/PC_OPTIONS.md#friendly-fire-and-go-to-player-1)). Every player needs 0.4.2. Since 0.4.5 the same menu holds a key (F6) and a controller combo for Go to player 1, and every campaign chapter is unlocked by default with Insane available from the start (Saves > All chapters and Insane unlocked)
@@ -233,7 +233,7 @@ Versus works over System Link: in Multiplayer set Match Type to System Link, cre
 - **Green-looking lighting** has been reported on skin, lights and the menu flames; it has not been reproduced on the development PC yet. Screenshots are welcome in an issue.
 - **Co-op with three or four players is new.** Stage 2 has been tested with four copies on one PC: players 3 and 4 keep their bodies and weapons through chapter changes and travel, respawn, leave and rejoin, return after checkpoint loads, hide during cinematics, stay unharmed on foot while a hero rides, and are moved next to Marcus or Dom by the host when left far behind. Co-op splits, getting out of a vehicle, the Ride-Reaver section, joining during a cinematic, long real combat, four PCs over a LAN or the internet, and Android with 3+ players have not been tried ([docs/COOP_N_PLAYERS.md](docs/COOP_N_PLAYERS.md)).
 - **Every player needs the same release.** Everyone must run the same version; co-op settings and the player count do not need to match: the host's apply. Since 0.4.8 campaigns whose peers run a different release stay hidden, two-player games included.
-- Only Act 1 has been played through. On 2026-10-22 `scripts/chapter-sweep.ps1` travelled to each of the 29 chapters and played a minute of scripted movement and fire in each with no missing-function crash; one run hit a GPU timeout (TDR) in chapter 23 that three later runs did not repeat. Playing acts 2-5 start to finish is still open (issue #8).
+- The full campaign (acts 1-5) has been finished by two players (issue #45, issue #8). On 2026-10-22 `scripts/chapter-sweep.ps1` travelled to each of the 29 chapters and played a minute of scripted movement and fire in each with no missing-function crash; one run hit a GPU timeout (TDR) in chapter 23 that three later runs did not repeat.
 - **Native renderer smears on some GPUs** (RX 7900 XT, RX 9070 XT, RTX 3070 Ti; issue #26); since 0.3.15 Automatic uses Emulated (EDRAM) on PC.
 
 ## Building from source
