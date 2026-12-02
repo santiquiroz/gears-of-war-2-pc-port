@@ -2,6 +2,8 @@
 #include "gow2_crash_watch.h"
 
 #include <windows.h>
+// After windows.h; only for MINIDUMP_EXCEPTION_INFORMATION (dbghelp itself is loaded at run time).
+#include <dbghelp.h>
 
 #include <csignal>
 #include <cstdarg>
@@ -195,18 +197,17 @@ void WriteMiniDump(EXCEPTION_POINTERS* ep) {
             st.wDay, st.wHour, st.wMinute, st.wSecond);
   HMODULE dbg = LoadLibraryA("dbghelp.dll");
   if (!dbg) return;
-  struct Info { DWORD tid; EXCEPTION_POINTERS* ep; BOOL client; };
   using Fn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, DWORD, void*, void*, void*);
   auto write = reinterpret_cast<Fn>(GetProcAddress(dbg, "MiniDumpWriteDump"));
   if (!write) return;
-  // The guest's 4 GB reservation and its custom thread stacks make some dump flag sets fail with
-  // ERROR_NOACCESS (0x800703E6), so smaller sets are tried in turn until one is written.
+  // dbghelp's own struct: it is 4-byte packed, so a hand-written copy put the pointer at the wrong offset and
+  // every dump failed with ERROR_NOACCESS (0x800703E6). Smaller flag sets are still tried in turn.
   // 0x400 MiniDumpWithoutOptionalData, 0x1000 WithThreadInfo, 0x0 Normal.
   const DWORD kTypes[] = {0x0 | 0x1000, 0x0, 0x400, 0x400 | 0x1000};
   for (DWORD type : kTypes) {
     HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
-    Info info{GetCurrentThreadId(), ep, FALSE};
+    MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), ep, FALSE};
     const BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), f, type, &info, nullptr, nullptr);
     const DWORD err = ok ? 0 : GetLastError();
     CloseHandle(f);
