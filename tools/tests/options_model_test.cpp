@@ -832,7 +832,95 @@ void TestDisabledRows() {
   Expect(f.state.page == Page::kMain, "a disabled page action does not open its page");
 }
 
+void TestTexturePreloadingControls() {
+  std::vector<Setting> catalog;
+  for (const auto id : {"gow2_adaptive_precache", "gow2_precache_budget_mb",
+                        "gow2_precache_startup_ms"}) {
+    const auto* row = FindSetting(id);
+    Expect(row != nullptr, "preloading control is in the real catalog");
+    if (!row) return;
+    catalog.push_back(*row);
+  }
+  FakeValues values;
+  values.current = {{"gpu_backend", "any"}, {"gow2_adaptive_precache", "true"},
+                    {"gow2_precache_budget_mb", "3072"}, {"gow2_precache_startup_ms", "6000"}};
+  values.defaults = {{"gow2_adaptive_precache", "false"},
+                     {"gow2_precache_budget_mb", "3072"}, {"gow2_precache_startup_ms", "6000"}};
+  Context ctx;
+  auto rows = PageRows(catalog, Tab::kGraphics, Page::kMain, values, ctx);
+  Expect(rows.size() == 1, "ordinary view only shows the preloading switch");
+  ctx.advanced = true;
+  Expect(PageRows(catalog, Tab::kGraphics, Page::kMain, values, ctx).size() == 3,
+         "advanced view also shows both budgets");
+  values.current["gpu_backend"] = "vulkan";
+  Expect(PageRows(catalog, Tab::kGraphics, Page::kMain, values, ctx).empty(),
+         "Vulkan does not offer D3D12-only texture preloading");
+  values.current["gpu_backend"] = "d3d12";
+  ctx.platform = kAndroid;
+  Expect(PageRows(catalog, Tab::kGraphics, Page::kMain, values, ctx).empty(),
+         "Windows-only controls are not offered on Android");
+  ctx.platform = kWindows;
+  ctx.unavailable = {"gow2_adaptive_precache", "gow2_precache_budget_mb", "gow2_precache_startup_ms"};
+  Expect(PageRows(catalog, Tab::kGraphics, Page::kMain, values, ctx).empty(),
+         "a runtime without preloading cvars does not expose the controls");
+  ctx.unavailable.clear();
+  const auto& memory = catalog[1];
+  const auto& startup = catalog[2];
+  Expect(StepValue(memory, "64", -1, ctx) == "64", "memory cannot step below runtime minimum");
+  Expect(StepValue(memory, "3072", 1, ctx) == "3072", "memory cannot step above runtime maximum");
+  Expect(StepValue(startup, "100", -1, ctx) == "100", "time cannot step below runtime minimum");
+  Expect(StepValue(startup, "10000", 1, ctx) == "10000", "time cannot step above runtime maximum");
+  Expect(StepValue(startup, "6000", 1, ctx) == "6100", "time editing keeps milliseconds internally");
+  Expect(FormatValue(startup, "6000", ctx) == "6.0 s", "startup budget is displayed in seconds");
+  Expect(FormatValue(memory, "3072", ctx) == "3072 MiB", "system RAM budget has explicit units");
+  State state;
+  CaptureLaunch(state, catalog, values);
+  Open(state, catalog, values, ctx);
+  state.tab = 0;
+  const auto outcome = Step(state, 1, -1, catalog, values, ctx);
+  Expect(outcome.kind == Outcome::Kind::kChanged, "budget edit follows the existing menu transaction");
+  Expect(values.Get("gow2_precache_budget_mb") == "3008", "budget edit reaches the underlying setting");
+  const auto pending = RestartPending(state, catalog, values, ctx);
+  Expect(pending.size() == 1 && pending[0] == "Preloading memory budget",
+         "budget edit requires a restart rather than claiming immediate application");
+  Discard(state, values);
+  Expect(values.Get("gow2_precache_budget_mb") == "3072", "discard restores the previous budget");
+  Step(state, 0, 1, catalog, values, ctx);
+  Expect(values.Get("gow2_adaptive_precache") == "false", "switch can disable preloading");
+  Expect(values.Get("gow2_precache_budget_mb") == "3072" &&
+             values.Get("gow2_precache_startup_ms") == "6000",
+         "disabling preloading preserves advanced values");
+  auto disabled_rows = Rows(state, catalog, values, ctx);
+  Expect(disabled_rows[1].disabled && disabled_rows[1].selectable &&
+             !disabled_rows[1].can_increase && !disabled_rows[1].can_decrease,
+         "disabled budgets stay selectable for help but have no active arrows");
+  Expect(!disabled_rows[0].disabled, "the preloading switch stays enabled");
+  for (const int row : {1, 2}) {
+    state.row = row;
+    const auto id = catalog[row].id;
+    const auto before = values.Get(id);
+    for (const auto command : {Command::kLeft, Command::kRight, Command::kAccept, Command::kResetRow})
+      Expect(Handle(state, command, catalog, values, ctx).kind == Outcome::Kind::kNone,
+             "disabled budgets reject keyboard and reset actions");
+    Expect(Step(state, row, 1, catalog, values, ctx).kind == Outcome::Kind::kNone,
+           "disabled budgets reject pointer arrows");
+    Click(state, row, catalog, values, ctx);
+    Expect(values.Get(id) == before, "disabled budgets keep their stored values");
+    Expect(CurrentHelp(state, catalog, values, ctx).find("Enable Texture preloading") != std::string_view::npos,
+           "disabled help names the prerequisite");
+  }
+  values.current["gow2_adaptive_precache"] = "true";
+  Expect(!Rows(state, catalog, values, ctx)[1].disabled,
+         "budgets enable immediately without rebuilding the context");
+  values.current["gow2_adaptive_precache"] = "false";
+  MarkSaved(state, catalog, values);
+  Expect(state.touched.empty(), "preloading participates in normal save bookkeeping");
+  Expect(!RestartPending(state, catalog, values, ctx).empty(),
+         "saving does not incorrectly clear the restart requirement");
+}
+
 int main() {
+  TestTexturePreloadingControls();
   TestVisibility();
   TestDisabledRows();
   TestUpscalerVisibility();

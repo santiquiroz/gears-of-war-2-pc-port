@@ -682,6 +682,70 @@ void AddGraphicsPatches(std::vector<Setting>& out) {
       .help_es = "Elige una carpeta de texture_packs junto al juego (cada pack trae 4D53082D\\replace). "
                  "Desactivado usa las texturas del juego."});
   out.push_back(Setting{
+      .id = "gow2_adaptive_precache",
+      .tab = Tab::kGraphics,
+      .kind = Kind::kToggle,
+      .apply = Apply::kRestart,
+      .platforms = kWindows,
+      .label_en = "Texture preloading",
+      .label_es = "Precarga de texturas",
+      .help_en = "Prepares recently used texture-pack data before play to reduce some first-use stalls. "
+                 "Uses extra system RAM and can lengthen startup; does not compile shaders. "
+                 "Direct3D 12 texture packs only. Restart to apply.",
+      .help_es = "Prepara datos de texturas usados recientemente antes de jugar para reducir algunas pausas. "
+                 "Usa RAM adicional y puede alargar el inicio; no compila shaders. "
+                 "Solo packs de texturas con Direct3D 12. Reinicia para aplicar.",
+      .visible_if_id = "gpu_backend",
+      .visible_if_value = "!vulkan"});
+  out.push_back(Setting{
+      .id = "gow2_precache_budget_mb",
+      .tab = Tab::kGraphics,
+      .kind = Kind::kNumber,
+      .apply = Apply::kRestart,
+      .platforms = kWindows,
+      .advanced = true,
+      .label_en = "Preloading memory budget",
+      .label_es = "Presupuesto de memoria de precarga",
+      .help_en = "Extra system RAM allowed for prepared texture data when Texture preloading is on. "
+                 "Separate from the GPU texture cache; not a limit on total game memory. "
+                 "The runtime may use less when free RAM is low. Restart to apply.",
+      .help_es = "RAM adicional permitida para datos preparados cuando la precarga está activada. "
+                 "Es independiente de la caché de la GPU; no limita la memoria total del juego. "
+                 "Puede usar menos si queda poca RAM libre. Reinicia para aplicar.",
+      .disabled_help_en = "Enable Texture preloading to change this budget.",
+      .disabled_help_es = "Activa Precarga de texturas para cambiar este presupuesto.",
+      .min = 64,
+      .max = 3072,
+      .step = 64,
+      .unit = " MiB",
+      .visible_if_id = "gpu_backend",
+      .visible_if_value = "!vulkan"});
+  out.push_back(Setting{
+      .id = "gow2_precache_startup_ms",
+      .tab = Tab::kGraphics,
+      .kind = Kind::kNumber,
+      .apply = Apply::kRestart,
+      .platforms = kWindows,
+      .advanced = true,
+      .label_en = "Preloading startup budget",
+      .label_es = "Presupuesto de tiempo de precarga",
+      .help_en = "Time allowed to prepare texture data when Texture preloading is on. "
+                 "Checked between files: one slow read can exceed this budget. "
+                 "Higher values can prepare more data but delay startup. Restart to apply.",
+      .help_es = "Tiempo para preparar texturas cuando la precarga está activada. "
+                 "Se comprueba entre archivos: una lectura lenta puede superar el presupuesto. "
+                 "Un valor mayor puede preparar más datos, pero retrasa el inicio. Reinicia para aplicar.",
+      .disabled_help_en = "Enable Texture preloading to change this budget.",
+      .disabled_help_es = "Activa Precarga de texturas para cambiar este presupuesto.",
+      .min = 100,
+      .max = 10000,
+      .step = 100,
+      .decimals = 1,
+      .display_scale = 0.001,
+      .unit = " s",
+      .visible_if_id = "gpu_backend",
+      .visible_if_value = "!vulkan"});
+  out.push_back(Setting{
       .id = "texture_replace_skip_ui",
       .tab = Tab::kGraphics,
       .kind = Kind::kToggle,
