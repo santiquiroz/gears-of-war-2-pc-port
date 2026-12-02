@@ -7,6 +7,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#if !defined(__aarch64__)
+#include <immintrin.h>
+#endif
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -86,11 +89,22 @@ uint32_t SwapQueueLimit() {
   return std::max(static_cast<uint32_t>(limit), kMinSwapQueueLimit);
 }
 
+// Tells the core it is spinning (issue #69): an SMT sibling or the phone's power governor gets the slack.
+void CpuRelax() {
+#if defined(__aarch64__)
+  __asm__ volatile("yield" ::: "memory");
+#else
+  _mm_pause();
+#endif
+}
+
 void SleepBetweenPolls(int64_t start) {
   const int32_t sleep_us = REXCVAR_GET(gow2_gpu_wait_sleep_us);
-  if (sleep_us <= 0) return;
   const int32_t spin_us = REXCVAR_GET(gow2_gpu_wait_spin_us);
-  if (spin_us > 0 && NowNs() - start < static_cast<int64_t>(spin_us) * 1000) return;
+  if (sleep_us <= 0 || (spin_us > 0 && NowNs() - start < static_cast<int64_t>(spin_us) * 1000)) {
+    CpuRelax();
+    return;
+  }
   BulkSleepNanos(static_cast<int64_t>(sleep_us) * 1000);
 }
 
