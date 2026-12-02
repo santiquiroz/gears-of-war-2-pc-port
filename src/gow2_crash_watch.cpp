@@ -3,15 +3,23 @@
 
 #include <windows.h>
 
+#include <csignal>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <stdlib.h>
 
+#include <rex/logging/api.h>
 #include <rex/ppc/func.h>
 #include <rex/runtime.h>
 #include <rex/system/xmemory.h>
+
+#ifndef GOW2_VERSION
+#define GOW2_VERSION "dev"
+#endif
 
 namespace {
 
@@ -21,6 +29,61 @@ namespace {
 // at the last line before the exit code), so an REXLOG call from here can
 // deadlock and lose the report.
 constexpr char kLogName[] = "gow2_crash.log";
+constexpr char kPrevLogName[] = "gow2_crash.prev.log";
+
+// Next to the program the player runs (GOW2_HOME, set by the single-file launcher), else
+// next to this exe. Returns the folder with a trailing '\'.
+bool CrashBaseDir(char* out, size_t size) {
+  if (!out || size < 2) {
+    return false;
+  }
+  const DWORD cap = static_cast<DWORD>(size);
+  DWORD n = GetEnvironmentVariableA("GOW2_HOME", out, cap);
+  if (n && n < cap) {
+    if (out[n - 1] != '\\') {
+      if (n + 1 >= cap) {
+        return false;
+      }
+      out[n++] = '\\';
+      out[n] = 0;
+    }
+    return true;
+  }
+  n = GetModuleFileNameA(nullptr, out, cap);
+  if (!n || n >= cap) {
+    return false;
+  }
+  char* slash = strrchr(out, '\\');
+  char* fwd = strrchr(out, '/');
+  if (fwd && (!slash || fwd > slash)) {
+    slash = fwd;
+  }
+  if (!slash) {
+    return false;
+  }
+  slash[1] = 0;
+  return true;
+}
+
+void AppendLogRaw(const char* data, size_t len) {
+  if (!data || !len) {
+    return;
+  }
+  char path[MAX_PATH];
+  if (!CrashBaseDir(path, sizeof(path) - sizeof(kLogName))) {
+    return;
+  }
+  memcpy(path + strlen(path), kLogName, sizeof(kLogName));
+  HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  SetFilePointer(h, 0, nullptr, FILE_END);
+  DWORD written = 0;
+  WriteFile(h, data, static_cast<DWORD>(len), &written, nullptr);
+  CloseHandle(h);
+}
 
 void AppendLog(const char* fmt, ...) {
   char buf[1024];
@@ -28,38 +91,21 @@ void AppendLog(const char* fmt, ...) {
   va_start(ap, fmt);
   _vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
+  AppendLogRaw(buf, strlen(buf));
+}
 
-  // Next to the program the player runs (GOW2_HOME, set by the single-file launcher), else
-  // next to this exe.
-  char path[MAX_PATH];
-  const DWORD room = DWORD(sizeof(path) - sizeof(kLogName) - 1);
-  DWORD n = GetEnvironmentVariableA("GOW2_HOME", path, room);
-  if (n && n < room) {
-    if (path[n - 1] != '\\') {
-      path[n++] = '\\';
-    }
-    memcpy(path + n, kLogName, sizeof(kLogName));
-  } else {
-    n = GetModuleFileNameA(nullptr, path, sizeof(path) - sizeof(kLogName));
-    if (!n) {
-      return;
-    }
-    char* slash = strrchr(path, '\\');
-    if (!slash) {
-      return;
-    }
-    memcpy(slash + 1, kLogName, sizeof(kLogName));
-  }
-
-  HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (h == INVALID_HANDLE_VALUE) {
+void RotateCrashLog() {
+  char base[MAX_PATH];
+  if (!CrashBaseDir(base, sizeof(base) - 32)) {
     return;
   }
-  SetFilePointer(h, 0, nullptr, FILE_END);
-  DWORD written;
-  WriteFile(h, buf, static_cast<DWORD>(strlen(buf)), &written, nullptr);
-  CloseHandle(h);
+  char src[MAX_PATH];
+  char dst[MAX_PATH];
+  _snprintf(src, sizeof(src), "%s%s", base, kLogName);
+  _snprintf(dst, sizeof(dst), "%s%s", base, kPrevLogName);
+  if (GetFileAttributesA(src) != INVALID_FILE_ATTRIBUTES) {
+    MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING);
+  }
 }
 
 uintptr_t g_image_base = 0;
@@ -111,15 +157,8 @@ bool Readable(const void* p, size_t len) {
 // dbghelp is loaded on demand; the five newest dumps are kept.
 void WriteMiniDump(EXCEPTION_POINTERS* ep) {
   char dir[MAX_PATH];
-  DWORD n = GetEnvironmentVariableA("GOW2_HOME", dir, DWORD(sizeof(dir) - 32));
-  if (!n || n >= sizeof(dir) - 32) {
-    n = GetModuleFileNameA(nullptr, dir, DWORD(sizeof(dir) - 32));
-    while (n && dir[n - 1] != '\\' && dir[n - 1] != '/') --n;
-    if (!n) return;
-    dir[n] = 0;
-  } else if (dir[n - 1] != '\\') {
-    dir[n++] = '\\';
-    dir[n] = 0;
+  if (!CrashBaseDir(dir, sizeof(dir) - 32)) {
+    return;
   }
   char crash_dir[MAX_PATH];
   _snprintf(crash_dir, sizeof(crash_dir), "%scrash", dir);
@@ -254,6 +293,34 @@ LONG CALLBACK OverreadHandler(EXCEPTION_POINTERS* ep) {
   return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+void LogGuestChain(uintptr_t rsp, uintptr_t rip) {
+  // Translate-time return addresses: the recompiled caller's entry point is
+  // still on the host stack, so scanning it reconstructs the guest call chain
+  // that led here - which is what distinguishes "this function is broken" from
+  // "its caller passed it garbage".
+  size_t reported = 0;
+  uint32_t last_guest = 0;
+  for (uintptr_t sp = rsp; sp < rsp + 0x20000; sp += 8) {
+    if (!Readable(reinterpret_cast<const void*>(sp), 8)) {
+      break;
+    }
+    uintptr_t value = *reinterpret_cast<const uintptr_t*>(sp);
+    GuestFrame frame;
+    if (!FindGuest(value, &frame) || frame.host == rip) {
+      continue;
+    }
+    if (frame.guest != last_guest) {
+      last_guest = frame.guest;
+      AppendLog("  chain[%zu] sub_%08X (host %p + 0x%llX)\n", reported,
+                frame.guest, reinterpret_cast<void*>(frame.host),
+                static_cast<unsigned long long>(value - frame.host));
+      if (++reported >= 24) {
+        break;
+      }
+    }
+  }
+}
+
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* ep) {
   const EXCEPTION_RECORD* rec = ep->ExceptionRecord;
   const CONTEXT* ctx = ep->ContextRecord;
@@ -302,34 +369,187 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* ep) {
     }
   }
 
-  // Translate-time return addresses: the recompiled caller's entry point is
-  // still on the host stack, so scanning it reconstructs the guest call chain
-  // that led here - which is what distinguishes "this function is broken" from
-  // "its caller passed it garbage".
-  size_t reported = 0;
-  uint32_t last_guest = 0;
-  for (uintptr_t sp = ctx->Rsp; sp < ctx->Rsp + 0x20000; sp += 8) {
-    if (!Readable(reinterpret_cast<const void*>(sp), 8)) {
-      break;
+  LogGuestChain(ctx->Rsp, ctx->Rip);
+  WriteMiniDump(ep);
+  AppendLog("=== end of crash report ===\n");
+  return EXCEPTION_EXECUTE_HANDLER;
+}
+
+bool FindNewestGowLog(char* out_path, size_t path_size, char* out_name, size_t name_size) {
+  if (!out_path || !path_size || !out_name || !name_size) {
+    return false;
+  }
+  out_path[0] = 0;
+  out_name[0] = 0;
+  char base[MAX_PATH];
+  if (!CrashBaseDir(base, sizeof(base) - 32)) {
+    return false;
+  }
+  char pattern[MAX_PATH];
+  _snprintf(pattern, sizeof(pattern), "%slogs\\gow2_*.log", base);
+  pattern[sizeof(pattern) - 1] = 0;
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  char best[MAX_PATH] = {0};
+  FILETIME best_time = {0, 0};
+  bool have = false;
+  do {
+    if (!have || CompareFileTime(&fd.ftLastWriteTime, &best_time) > 0) {
+      best_time = fd.ftLastWriteTime;
+      _snprintf(best, sizeof(best), "%s", fd.cFileName);
+      best[sizeof(best) - 1] = 0;
+      have = true;
     }
-    uintptr_t value = *reinterpret_cast<const uintptr_t*>(sp);
-    GuestFrame frame;
-    if (!FindGuest(value, &frame) || frame.host == ctx->Rip) {
-      continue;
-    }
-    if (frame.guest != last_guest) {
-      last_guest = frame.guest;
-      AppendLog("  chain[%zu] sub_%08X (host %p + 0x%llX)\n", reported,
-                frame.guest, reinterpret_cast<void*>(frame.host),
-                static_cast<unsigned long long>(value - frame.host));
-      if (++reported >= 24) {
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+  if (!have) {
+    return false;
+  }
+  _snprintf(out_path, path_size, "%slogs\\%s", base, best);
+  out_path[path_size - 1] = 0;
+  _snprintf(out_name, name_size, "%s", best);
+  out_name[name_size - 1] = 0;
+  return true;
+}
+
+void AppendRecentLogTail(char* out_name, size_t name_size) {
+  if (out_name && name_size) {
+    out_name[0] = 0;
+  }
+  char path[MAX_PATH];
+  char name[MAX_PATH];
+  if (!FindNewestGowLog(path, sizeof(path), name, sizeof(name))) {
+    AppendLog("--- no logs\\gow2_*.log found ---\n");
+    return;
+  }
+  if (out_name && name_size) {
+    _snprintf(out_name, name_size, "%s", name);
+    out_name[name_size - 1] = 0;
+  }
+  AppendLog("--- last lines of %s ---\n", name);
+  HANDLE h = CreateFileA(path, GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0) {
+    CloseHandle(h);
+    return;
+  }
+  constexpr size_t kTail = 6 * 1024;
+  char buf[kTail];
+  const DWORD to_read =
+      size.QuadPart > static_cast<LONGLONG>(kTail) ? static_cast<DWORD>(kTail)
+                                                  : static_cast<DWORD>(size.QuadPart);
+  LARGE_INTEGER off;
+  off.QuadPart = size.QuadPart - to_read;
+  if (!SetFilePointerEx(h, off, nullptr, FILE_BEGIN)) {
+    CloseHandle(h);
+    return;
+  }
+  DWORD read = 0;
+  if (!ReadFile(h, buf, to_read, &read, nullptr) || !read) {
+    CloseHandle(h);
+    return;
+  }
+  CloseHandle(h);
+  size_t start = 0;
+  if (static_cast<LONGLONG>(read) < size.QuadPart) {
+    for (size_t i = 0; i < read; ++i) {
+      if (buf[i] == '\n') {
+        start = i + 1;
         break;
       }
     }
   }
-  WriteMiniDump(ep);
-  AppendLog("=== end of crash report ===\n");
-  return EXCEPTION_EXECUTE_HANDLER;
+  if (start >= read) {
+    return;
+  }
+  AppendLogRaw(buf + start, read - start);
+  if (buf[read - 1] != '\n') {
+    AppendLog("\n");
+  }
+}
+
+// The FATAL line that led to abort() may still sit in the logger's buffer. The flush runs on its own
+// thread with a deadline: a dying thread that owns the logger's mutex must not turn the crash into a hang.
+void FlushGameLogBriefly() {
+  HANDLE h = CreateThread(nullptr, 0, [](void*) -> DWORD {
+    rex::FlushLogging();
+    return 0;
+  }, nullptr, 0, nullptr);
+  if (!h) return;
+  WaitForSingleObject(h, 500);
+  CloseHandle(h);
+}
+
+void ReportFatal(const char* reason) {
+  static volatile LONG s_reported = 0;
+  if (InterlockedExchange(&s_reported, 1) != 0) {
+    return;
+  }
+  if (!reason) {
+    reason = "fatal";
+  }
+  FlushGameLogBriefly();
+  char log_name[MAX_PATH] = {0};
+  AppendRecentLogTail(log_name, sizeof(log_name));
+  CONTEXT ctx{};
+  RtlCaptureContext(&ctx);
+  EXCEPTION_RECORD rec{};
+  rec.ExceptionCode = 0xC0000409;
+  rec.ExceptionAddress = reinterpret_cast<PVOID>(ctx.Rip);
+  EXCEPTION_POINTERS ep{};
+  ep.ExceptionRecord = &rec;
+  ep.ContextRecord = &ctx;
+  WriteMiniDump(&ep);
+  LogGuestChain(ctx.Rsp, ctx.Rip);
+  const char* short_name = log_name[0] ? log_name : "none";
+  AppendLog("=== gow2 fatal: %s (exit code 0xC0000409); full log: logs\\%s ===\n",
+            reason, short_name);
+}
+
+void OnAbortSignal(int) {
+  ReportFatal("abort() was called");
+}
+
+void OnTerminate() {
+  char reason[300];
+  const char* msg = "std::terminate";
+  try {
+    std::exception_ptr eptr = std::current_exception();
+    if (eptr) {
+      try {
+        std::rethrow_exception(eptr);
+      } catch (const std::exception& e) {
+        _snprintf(reason, sizeof(reason), "uncaught C++ exception: %s", e.what());
+        reason[sizeof(reason) - 1] = 0;
+        msg = reason;
+      } catch (...) {
+        msg = "std::terminate";
+      }
+    }
+  } catch (...) {
+    msg = "std::terminate";
+  }
+  ReportFatal(msg);
+  std::abort();
+}
+
+void __cdecl OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*,
+                                unsigned int, uintptr_t) {
+  ReportFatal("CRT invalid parameter");
+  std::abort();
+}
+
+void __cdecl OnPureCall() {
+  ReportFatal("pure virtual call");
+  std::abort();
 }
 
 }  // namespace
@@ -337,6 +557,7 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* ep) {
 namespace rex::glue {
 
 void InstallCrashWatch() {
+  RotateCrashLog();
   HMODULE self = GetModuleHandleA(nullptr);
   g_image_base = reinterpret_cast<uintptr_t>(self);
   auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(
@@ -344,6 +565,10 @@ void InstallCrashWatch() {
       reinterpret_cast<IMAGE_DOS_HEADER*>(self)->e_lfanew);
   g_image_end = g_image_base + nt->OptionalHeader.SizeOfImage;
   SetUnhandledExceptionFilter(UnhandledFilter);
+  signal(SIGABRT, OnAbortSignal);
+  std::set_terminate(OnTerminate);
+  _set_invalid_parameter_handler(OnInvalidParameter);
+  _set_purecall_handler(OnPureCall);
   if (char g[4]; !(GetEnvironmentVariableA("GOW2_OVERREAD_GUARD", g, sizeof g) && g[0] == '0')) {
     AddVectoredExceptionHandler(1, OverreadHandler);
   }
@@ -380,8 +605,20 @@ void InstallCrashWatch() {
       return 0;
     }, nullptr, 0, nullptr);
   }
+  if (char t[16]; GetEnvironmentVariableA("GOW2_ABORT_TEST", t, sizeof t)) {
+    static int abort_secs = std::atoi(t);
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+      Sleep(DWORD(abort_secs) * 1000);
+      std::abort();
+      return 0;
+    }, nullptr, 0, nullptr);
+  }
 #endif
-  AppendLog("crash watch installed, image [%p - %p)\n",
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  AppendLog("=== gow2 %s started %04d-%02d-%02d %02d:%02d:%02d pid %lu, image [%p - %p) ===\n",
+            GOW2_VERSION, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
+            st.wSecond, GetCurrentProcessId(),
             reinterpret_cast<void*>(g_image_base),
             reinterpret_cast<void*>(g_image_end));
 }
