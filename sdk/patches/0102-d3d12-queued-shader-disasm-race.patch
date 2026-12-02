@@ -1,0 +1,39 @@
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index c38cba2..6a0dcb8 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -2507,8 +2507,7 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type, uint3
+           bound_depth_and_color_render_target_formats, &pipeline_handle, &root_signature)) {
+     return false;
+   }
+-  if (REXCVAR_GET(async_shader_compilation) &&
+-      pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
++  if (pipeline_cache_->GetD3D12PipelineByHandle(pipeline_handle) == nullptr) {
+     stats::Record(stats::Counter::kDrawsPipelinePending);
+     return true;
+   }
+@@ -3672,7 +3671,8 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+ }
+ 
+ bool D3D12CommandProcessor::CanEndSubmissionImmediately() const {
+-  return !submission_open_ || !pipeline_cache_->IsCreatingPipelines();
++  return !submission_open_ || REXCVAR_GET(async_shader_compilation) ||
++         !pipeline_cache_->IsCreatingPipelines();
+ }
+ 
+ void D3D12CommandProcessor::ClearCommandAllocatorCache() {
+diff --git a/src/graphics/d3d12/pipeline_cache.cpp b/src/graphics/d3d12/pipeline_cache.cpp
+index 9ebc008..9100ea4 100644
+--- a/src/graphics/d3d12/pipeline_cache.cpp
++++ b/src/graphics/d3d12/pipeline_cache.cpp
+@@ -3259,7 +3259,9 @@ bool PipelineCache::PrepareRuntimeDescriptionForQueuedCreation(
+     if (!translation->is_translated()) {
+       std::lock_guard<std::mutex> lock(translation_request_lock_);
+       if (!translation->is_translated()) {
+-        translation->shader().AnalyzeUcode(ucode_disasm_buffer_);
++        // Creation threads run this while the command thread uses ucode_disasm_buffer_ (upstream 55b0e8c).
++        string::StringBuffer ucode_disasm_buffer;
++        translation->shader().AnalyzeUcode(ucode_disasm_buffer);
+         if (!TranslateAnalyzedShader(*shader_translator_, *translation, dxbc_converter_, dxc_utils_,
+                                      dxc_compiler_)) {
+           REXGPU_ERROR("Failed to translate queued {} shader", shader_type);
