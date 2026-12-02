@@ -1,0 +1,53 @@
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index e203dab..cd2c263 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -1056,6 +1056,39 @@ bool CompileGlslToSpirvInternal(EShLanguage stage, std::string_view source,
+   return true;
+ }
+ 
++// Several shared memory bindings (maxStorageBufferRange < 512 MB): issue #51 measured stale vertex data there with
++// the faster coherence settings, so the safe ones are used unless the player chose otherwise.
++void UseSafeCoherenceForSplitSharedMemory(uint32_t binding_count,
++                                           uint32_t max_storage_buffer_range) {
++  if (binding_count <= 1) {
++    return;
++  }
++  const std::pair<const char*, const char*> overrides[] = {
++      {"gpu_upload_whole_blocks", "false"},
++      {"clear_memory_page_state", "true"},
++  };
++  for (const auto& entry : overrides) {
++    const char* name = entry.first;
++    const char* value = entry.second;
++    const rex::cvar::Source source = rex::cvar::GetFlagSource(name);
++    if (source == rex::cvar::Source::kConfig ||
++        source == rex::cvar::Source::kEnvironment ||
++        source == rex::cvar::Source::kCommandLine) {
++      REXGPU_INFO(
++          "Shared memory in {} storage buffers (maxStorageBufferRange {} MB): {} = {} kept (set "
++          "by the player)",
++          binding_count, max_storage_buffer_range >> 20, name,
++          rex::cvar::GetFlagByName(name));
++    } else {
++      rex::cvar::SetFlagByName(name, value);
++      REXGPU_INFO(
++          "Shared memory in {} storage buffers (maxStorageBufferRange {} MB): {} -> {} (issue "
++          "#51; set it in the config to change)",
++          binding_count, max_storage_buffer_range >> 20, name, value);
++    }
++  }
++}
++
+ }  // namespace
+ 
+ // Generated with `xb buildshaders`.
+@@ -1418,6 +1451,8 @@ bool VulkanCommandProcessor::SetupContext() {
+       SpirvShaderTranslator::GetSharedMemoryStorageBufferCountLog2(
+           device_properties.maxStorageBufferRange);
+   uint32_t shared_memory_binding_count = UINT32_C(1) << shared_memory_binding_count_log2;
++  UseSafeCoherenceForSplitSharedMemory(shared_memory_binding_count,
++                                       device_properties.maxStorageBufferRange);
+ 
+   uint32_t draw_resolution_scale_x, draw_resolution_scale_y;
+   bool draw_resolution_scale_not_clamped =
