@@ -1,0 +1,158 @@
+diff --git a/include/rex/graphics/vblank_interval.h b/include/rex/graphics/vblank_interval.h
+new file mode 100644
+index 0000000..14169f6
+--- /dev/null
++++ b/include/rex/graphics/vblank_interval.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include <cstdint>
++
++namespace rex::graphics {
++
++constexpr uint64_t VblankIntervalTicks(bool vsync,
++                                       double override_hz,
++                                       double mode_hz,
++                                       uint64_t tick_frequency) {
++  if (!vsync) {
++    const uint64_t interval = tick_frequency / 1000;
++    return interval > 1 ? interval : 1;
++  }
++  if (override_hz >= 1.0 && override_hz <= 1000.0) {
++    const uint64_t interval = static_cast<uint64_t>(
++        static_cast<double>(tick_frequency) / override_hz);
++    return interval > 1 ? interval : 1;
++  }
++  const double effective_mode_hz = mode_hz > 1.0 ? mode_hz : 1.0;
++  const uint64_t interval = static_cast<uint64_t>(
++      static_cast<double>(tick_frequency) / effective_mode_hz);
++  return interval > 1 ? interval : 1;
++}
++
++}  // namespace rex::graphics
+diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
+index 2cc9659..310754e 100644
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -27,6 +27,7 @@
+ #include <rex/cvar.h>
+ #include <rex/graphics/command_processor.h>
+ #include <rex/graphics/flags.h>
++#include <rex/graphics/vblank_interval.h>
+ #if REX_HAS_D3D12
+ #include <rex/graphics/d3d12/command_processor.h>
+ #endif
+@@ -54,6 +55,12 @@ REXCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
+                     "Store shaders persistently and load them when loading games to avoid "
+                     "runtime spikes and freezes when playing the game not for the first time.");
+ 
++REXCVAR_DEFINE_DOUBLE(vsync_refresh_hz, 0.0, "GPU",
++                     "Guest vblank rate in Hz while vsync is on; 0 = the guest video mode "
++                     "(60 Hz). The game sets it to the monitor refresh rate when the frame "
++                     "rate is unlocked. Takes effect at once.")
++    .range(0.0, 1000.0);
++
+ namespace {
+ 
+ rex::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
+@@ -256,14 +263,12 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
+         kernel::xboxkrnl::VdQueryVideoMode(&video_mode);
+         double refresh_rate_hz = std::max(1.0, double(float(video_mode.refresh_rate)));
+         uint64_t guest_tick_frequency = chrono::Clock::guest_tick_frequency();
+-        uint64_t vsync_interval_ticks =
+-            std::max(uint64_t(1), uint64_t(double(guest_tick_frequency) / refresh_rate_hz));
+-        uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);
+         uint64_t last_frame_time = chrono::Clock::QueryGuestTickCount();
+         while (vsync_worker_running_) {
+           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
+-          uint64_t interval_ticks =
+-              REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
++          uint64_t interval_ticks = VblankIntervalTicks(
++              REXCVAR_GET(vsync), REXCVAR_GET(vsync_refresh_hz),
++              refresh_rate_hz, guest_tick_frequency);
+           while (current_time - last_frame_time >= interval_ticks) {
+             MarkVblank();
+             last_frame_time += interval_ticks;
+diff --git a/src/ui/d3d12/d3d12_presenter.cpp b/src/ui/d3d12/d3d12_presenter.cpp
+index 7e90ddc..1bb7c7f 100644
+--- a/src/ui/d3d12/d3d12_presenter.cpp
++++ b/src/ui/d3d12/d3d12_presenter.cpp
+@@ -1687,11 +1687,14 @@ Presenter::PaintResult D3D12Presenter::PaintAndPresentImpl(bool execute_ui_drawe
+   // With vsync on, also wait for the host display: presenting at once with tearing allowed made
+   // the vsync setting look broken on high refresh rate screens without variable refresh rate.
+   // vsync is defined in the GPU plugin, another module: look it up by name.
++  // With vsync on, frames queue instead of restarting: guest frames at the display rate (60 on 60 Hz,
++  // or vsync_refresh_hz) land near the vblank edge, and RESTART threw away about half of them.
+   const bool host_vsync = rex::cvar::Query<bool>("vsync");
+   HRESULT present_result = paint_context_.swap_chain->Present(
+       host_vsync ? 1 : 0,
+-      DXGI_PRESENT_RESTART |
+-          (!host_vsync && paint_context_.swap_chain_allows_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0));
++      host_vsync ? 0
++                 : DXGI_PRESENT_RESTART |
++                       (paint_context_.swap_chain_allows_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0));
+   // Even if presentation has failed, work might have been enqueued anyway
+   // internally before the failure according to Jesse Natalie from the DirectX
+   // Discord server.
+diff --git a/tests/unit/CMakeLists.txt b/tests/unit/CMakeLists.txt
+index be70278..c57584c 100644
+--- a/tests/unit/CMakeLists.txt
++++ b/tests/unit/CMakeLists.txt
+@@ -30,6 +30,7 @@ add_executable(unit_tests
+     graphics/pipeline_cache_file_test.cpp
+     graphics/render_area_test.cpp
+     graphics/camera_cut_test.cpp
++    graphics/vblank_interval_test.cpp
+     ui/gpu_dump_options_test.cpp
+     ui/guest_output_liveness_test.cpp
+ )
+diff --git a/tests/unit/graphics/vblank_interval_test.cpp b/tests/unit/graphics/vblank_interval_test.cpp
+new file mode 100644
+index 0000000..a13dfb4
+--- /dev/null
++++ b/tests/unit/graphics/vblank_interval_test.cpp
+@@ -0,0 +1,44 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include <limits>
++
++#include <rex/graphics/vblank_interval.h>
++
++TEST_CASE("Vblank interval is 1000 Hz when vsync is off") {
++  CHECK(rex::graphics::VblankIntervalTicks(false, 75.0, 60.0, 60000000)
++        == 60000);
++}
++
++TEST_CASE("Vblank interval follows the guest mode by default") {
++  CHECK(rex::graphics::VblankIntervalTicks(true, 0.0, 60.0, 60000000)
++        == 1000000);
++}
++
++TEST_CASE("Vblank interval follows a valid override") {
++  CHECK(rex::graphics::VblankIntervalTicks(true, 75.0, 60.0, 60000000)
++        == 800000);
++}
++
++TEST_CASE("Vblank interval rejects out-of-range overrides") {
++  CHECK(rex::graphics::VblankIntervalTicks(true, 0.5, 60.0, 60000000)
++        == 1000000);
++  CHECK(rex::graphics::VblankIntervalTicks(true, 5000.0, 60.0, 60000000)
++        == 1000000);
++  CHECK(rex::graphics::VblankIntervalTicks(
++            true, std::numeric_limits<double>::quiet_NaN(), 60.0, 60000000)
++        == 1000000);
++}
++
++TEST_CASE("Vblank interval treats a zero mode as 1 Hz") {
++  CHECK(rex::graphics::VblankIntervalTicks(true, 0.0, 0.0, 60000000)
++        == 60000000);
++}
++
++TEST_CASE("Vblank interval never returns zero") {
++  CHECK(rex::graphics::VblankIntervalTicks(false, 0.0, 60.0, 10) == 1);
++  CHECK(rex::graphics::VblankIntervalTicks(true, 75.0, 60.0, 10) == 1);
++  CHECK(rex::graphics::VblankIntervalTicks(true, 0.0, 60.0, 10) == 1);
++}
++
++static_assert(rex::graphics::VblankIntervalTicks(true, 60.0, 60.0, 60000000)
++              == 1000000);

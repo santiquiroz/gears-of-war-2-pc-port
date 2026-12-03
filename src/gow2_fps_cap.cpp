@@ -127,6 +127,32 @@ int64_t SteadyNowNanos() {
       .count();
 }
 
+#if defined(_WIN32)
+void SyncGuestVblank(bool unlocked) {
+  const auto source = rex::cvar::GetFlagSource("vsync_refresh_hz");
+  if (source != rex::cvar::Source::kDefault &&
+      source != rex::cvar::Source::kRuntime)
+    return;
+
+  static double applied_hz = -1.0;
+  static double display_hz = 0.0;
+  static int64_t next_query = 0;
+  const bool vsync = rex::cvar::Query<bool>("vsync");
+  if (unlocked && vsync && SteadyNowNanos() >= next_query) {
+    next_query = SteadyNowNanos() + kRefreshRetryNanos;
+    display_hz = DisplayRefreshHz();
+  }
+  const double desired = GuestVblankHz(unlocked, vsync, display_hz);
+  if (std::fabs(desired - applied_hz) <= 0.01) return;
+  applied_hz = desired;
+  rex::cvar::SetFlagByName("vsync_refresh_hz", std::to_string(desired));
+  if (desired > 0)
+    REXLOG_INFO("VSYNC guest vblank {:.2f} Hz (monitor refresh)", desired);
+  else
+    REXLOG_INFO("VSYNC guest vblank follows the video mode");
+}
+#endif
+
 #if defined(__ANDROID__)
 int SnapCapToDisplay(int cap, double* refresh_hz) {
   static double display_hz = 0.0;
@@ -177,6 +203,12 @@ void FpsCapTick(const PPCContext& ctx, uint8_t* base) {
     }
   }
   const bool unlocked = rex::cvar::Query<bool>("gow2_unlock_fps");
+#if defined(_WIN32)
+  // Only Direct3D 12 queues vsync presents; desktop Vulkan presents IMMEDIATE, where frames at the
+  // display rate would collide with the vblank.
+  static const bool d3d12 = rex::cvar::Query<std::string>("gpu_backend") != "vulkan";
+  SyncGuestVblank(unlocked && d3d12);
+#endif
   int cap = EffectiveFpsCap(unlocked, selected_cap, refresh_cap, frame_generation);
 #if defined(__ANDROID__)
   const int requested = cap;

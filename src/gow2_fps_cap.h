@@ -12,6 +12,13 @@ namespace rex::glue {
 // removes, so with the frame rate locked the limiter keeps 30 fps itself.
 inline constexpr int kLockedFps = 30;
 
+inline double GuestVblankHz(bool unlocked, bool vsync, double display_hz) {
+  if (unlocked && vsync && std::isfinite(display_hz) &&
+      display_hz >= 30.0 && display_hz <= 1000.0)
+    return display_hz;
+  return 0.0;
+}
+
 inline int CapFromRefreshRate(double refresh_hz) {
   if (!std::isfinite(refresh_hz) || refresh_hz <= 3.0) return 0;
   return static_cast<int>(std::floor(refresh_hz)) - 3;

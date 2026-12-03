@@ -156,9 +156,30 @@ void TestSnapCapToRefresh() {
   Expect(SnapCapToRefresh(45, 10.0) == 45, "tiny refresh keeps the cap");
 }
 
+void TestGuestVblankHz() {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  Expect(rex::glue::GuestVblankHz(true, true, 75.0) == 75.0,
+         "unlocked VSync uses 75 Hz");
+  Expect(rex::glue::GuestVblankHz(true, true, 144.0) == 144.0,
+         "unlocked VSync uses 144 Hz");
+  Expect(rex::glue::GuestVblankHz(false, true, 144.0) == 0.0,
+         "locked frame rate follows the video mode");
+  Expect(rex::glue::GuestVblankHz(true, false, 144.0) == 0.0,
+         "VSync off follows the video mode");
+  Expect(rex::glue::GuestVblankHz(true, true, 0.0) == 0.0,
+         "unknown refresh follows the video mode");
+  Expect(rex::glue::GuestVblankHz(true, true, 29.9) == 0.0,
+         "refresh below 30 Hz follows the video mode");
+  Expect(rex::glue::GuestVblankHz(true, true, 1001.0) == 0.0,
+         "refresh above 1000 Hz follows the video mode");
+  Expect(rex::glue::GuestVblankHz(true, true, nan) == 0.0,
+         "NaN refresh follows the video mode");
+}
+
 int main() {
   TestEffectiveCap();
   TestSnapCapToRefresh();
+  TestGuestVblankHz();
   TestFirstFrame();
   TestSteadyFrames();
   TestSlightlyLateFrame();

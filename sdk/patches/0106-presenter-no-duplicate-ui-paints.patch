@@ -1,0 +1,127 @@
+diff --git a/include/rex/ui/guest_output_liveness.h b/include/rex/ui/guest_output_liveness.h
+new file mode 100644
+index 0000000..81b36f4
+--- /dev/null
++++ b/include/rex/ui/guest_output_liveness.h
+@@ -0,0 +1,10 @@
++#pragma once
++#include <cstdint>
++namespace rex::ui {
++constexpr uint64_t kGuestOutputLiveWindowMs = 100;
++// A UI-only repaint is redundant while guest frames keep arriving: each one repaints the UI too.
++constexpr bool IsGuestOutputLive(uint64_t now_ms, uint64_t last_refresh_ms) {
++  return last_refresh_ms != 0 && now_ms >= last_refresh_ms &&
++         now_ms - last_refresh_ms < kGuestOutputLiveWindowMs;
++}
++}  // namespace rex::ui
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+index c5e4dbb..a699383 100644
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -1054,6 +1054,7 @@ class Presenter {
+   // Accessible only by refreshing, whether the last refresh contained an image
+   // rather than being blank.
+   bool guest_output_active_last_refresh_ = false;
++  std::atomic<uint64_t> last_guest_output_refresh_ms_{0};
+ 
+   // Ordered by the Z order, and then by the time of addition.
+   // Note: All the iteration logic involving this Z ordering must be the same as
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index 50de0a5..470c15b 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -12,12 +12,14 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cctype>
++#include <chrono>
+ #include <utility>
+ 
+ #include <rex/assert.h>
+ #include <rex/cvar.h>
+ #include <rex/logging.h>
+ #include <rex/platform.h>
++#include <rex/ui/guest_output_liveness.h>
+ #include <rex/ui/presenter.h>
+ #include <rex/ui/window.h>
+ 
+@@ -325,6 +327,14 @@ void ApplyLivePaintCvars(GuestOutputPaintConfig& config) {
+   config.SetDither(REXCVAR_GET(present_dither));
+ }
+ 
++uint64_t SteadyNowMs() {
++  const uint64_t now_ms =
++      static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                                std::chrono::steady_clock::now().time_since_epoch())
++                                .count());
++  return std::max<uint64_t>(now_ms, 1);
++}
++
+ }  // namespace
+ 
+ namespace rex {
+@@ -668,6 +678,8 @@ bool Presenter::RefreshGuestOutput(
+     guest_output_mailbox_writable_ = (3 - last_acquired - guest_output_mailbox_writable_) % 3;
+   }
+ 
++  last_guest_output_refresh_ms_.store(SteadyNowMs(), std::memory_order_relaxed);
++
+   // Trigger the presentation on the host.
+   PaintResult paint_result = PaintResult::kNotPresented;
+   {
+@@ -822,6 +834,10 @@ void Presenter::RemoveUIDrawerFromUIThread(UIDrawer* drawer) {
+ }
+ 
+ void Presenter::RequestUIPaintFromUIThread() {
++  if (IsGuestOutputLive(SteadyNowMs(),
++                        last_guest_output_refresh_ms_.load(std::memory_order_relaxed))) {
++    return;
++  }
+   if (is_in_ui_thread_paint_) {
+     // The paint request will be done once in the end of PaintFromUIThread
+     // according to the actual state at the moment that happens. It's common for
+diff --git a/tests/unit/CMakeLists.txt b/tests/unit/CMakeLists.txt
+index cd9f1ad..be70278 100644
+--- a/tests/unit/CMakeLists.txt
++++ b/tests/unit/CMakeLists.txt
+@@ -31,6 +31,7 @@ add_executable(unit_tests
+     graphics/render_area_test.cpp
+     graphics/camera_cut_test.cpp
+     ui/gpu_dump_options_test.cpp
++    ui/guest_output_liveness_test.cpp
+ )
+ 
+ target_sources(unit_tests PRIVATE
+diff --git a/tests/unit/ui/guest_output_liveness_test.cpp b/tests/unit/ui/guest_output_liveness_test.cpp
+new file mode 100644
+index 0000000..ee03881
+--- /dev/null
++++ b/tests/unit/ui/guest_output_liveness_test.cpp
+@@ -0,0 +1,27 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include <rex/ui/guest_output_liveness.h>
++
++TEST_CASE("guest output liveness requires a refresh") {
++  CHECK_FALSE(rex::ui::IsGuestOutputLive(1000, 0));
++}
++
++TEST_CASE("guest output is live immediately after refresh") {
++  CHECK(rex::ui::IsGuestOutputLive(1000, 1000));
++}
++
++TEST_CASE("guest output remains live for 99 milliseconds") {
++  CHECK(rex::ui::IsGuestOutputLive(1099, 1000));
++}
++
++TEST_CASE("guest output is not live at exactly 100 milliseconds") {
++  CHECK_FALSE(rex::ui::IsGuestOutputLive(1100, 1000));
++}
++
++TEST_CASE("guest output is not live after 5000 milliseconds") {
++  CHECK_FALSE(rex::ui::IsGuestOutputLive(6000, 1000));
++}
++
++TEST_CASE("guest output is not live when the clock is behind") {
++  CHECK_FALSE(rex::ui::IsGuestOutputLive(999, 1000));
++}
