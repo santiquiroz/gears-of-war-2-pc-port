@@ -100,7 +100,7 @@ if(WIN32)
     enable_language(RC)
     list(APPEND GOW2_SOURCES src/gow2.rc src/gow2_update_check.cpp
         src/gow2_update_install.cpp src/gow2_disc_install.cpp
-        src/gow2_texture_pack_builder.cpp)
+        src/gow2_texture_pack_builder.cpp src/gow2_agility.cpp)
     set_source_files_properties(src/gow2.rc PROPERTIES
         OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/gow2.ico)
 elseif(UNIX AND NOT APPLE)
@@ -297,10 +297,19 @@ file(GLOB GOW2_FIDELITYFX_DLLS "${GOW2_SDK_DIR}/amd_fidelityfx_*.dll" "${GOW2_SD
 # so a rebuilt SDK would otherwise never reach the exe folder. It runs after gow2 so the stock
 # DLLs that rexglue_setup_target stages there do not overwrite these.
 if(EXISTS "${GOW2_SDK_DIR}/rexgpu-xenos.dll" AND EXISTS "${GOW2_SDK_DIR}/rexruntime.dll")
+    set(GOW2_SDK_POST_COPY_COMMANDS)
+    if(EXISTS "${GOW2_SDK_DIR}/D3D12/D3D12Core.dll")
+        list(APPEND GOW2_SDK_POST_COPY_COMMANDS
+            COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:gow2>/D3D12
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${GOW2_SDK_DIR}/D3D12/D3D12Core.dll" "${GOW2_SDK_DIR}/D3D12/LICENSE.txt"
+                    $<TARGET_FILE_DIR:gow2>/D3D12)
+    endif()
     add_custom_target(gow2_sdk_dlls ALL
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${GOW2_SDK_DIR}/rexgpu-xenos.dll" "${GOW2_SDK_DIR}/rexruntime.dll" ${GOW2_FIDELITYFX_DLLS}
                 $<TARGET_FILE_DIR:gow2>
+        ${GOW2_SDK_POST_COPY_COMMANDS}
         COMMENT "Using the self-built SDK DLLs from ${GOW2_SDK_DIR}"
         VERBATIM)
     message(STATUS "Self-built SDK DLLs: ${GOW2_SDK_DIR}")

@@ -113,6 +113,21 @@ function Copy-SdkOverlay([string]$Dir, [string]$StageDir) {
         Copy-Item -Force $f.FullName (Join-Path $StageDir $f.Name)
         Write-Host "SdkDir FidelityFX: $($f.Name)"
     }
+
+    $agilityCore = Join-Path $Dir 'D3D12\D3D12Core.dll'
+    $agilityLicense = Join-Path $Dir 'D3D12\LICENSE.txt'
+    if (Test-Path (Join-Path $Dir 'rexruntime.dll')) {
+        if (-not (Test-Path $agilityCore)) {
+            Fail "D3D12\D3D12Core.dll is missing in $Dir; run scripts/build-sdk.ps1 again (it adds the Agility SDK runtime)"
+        }
+    }
+    if (Test-Path $agilityCore) {
+        $agilityOut = Join-Path $StageDir 'D3D12'
+        New-Item -ItemType Directory -Force $agilityOut | Out-Null
+        Copy-Item -Force $agilityCore $agilityOut
+        Copy-Item -Force $agilityLicense $agilityOut
+        Write-Host "SdkDir Agility SDK: D3D12\D3D12Core.dll"
+    }
 }
 
 function Find-VcRuntimeDir {

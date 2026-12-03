@@ -5,7 +5,7 @@
 .DESCRIPTION
   1. Clones the ReXGlue SDK at the pinned commit this project is built against,
   2. applies sdk\patches\*.patch on top of it,
-  3. fetches the public NVIDIA DLSS SDK and the AMD FidelityFX-SDK v2.3.0
+  3. fetches the public NVIDIA DLSS SDK and the AMD FidelityFX-SDK v2.4.0
      (API headers plus the signed loader/upscaler binaries; nothing is redistributed
      from our tree),
   4. configures it with the win-amd64 preset plus -DREXGLUE_ENABLE_FIDELITYFX=ON
@@ -152,16 +152,33 @@ if (-not $withoutDlss -and -not (Test-Path (Join-Path $dlss 'include\nvsdk_ngx.h
     Step 'Fetching the NVIDIA DLSS SDK headers'
     Run 'git clone DLSS' { git clone --depth 1 https://github.com/NVIDIA/DLSS.git $dlss }
 }
-$ffx = Join-Path $work 'ffx-sdk'
+$ffxVersion = 'v2.4.0'
+$ffx = Join-Path $work "ffx-sdk-$ffxVersion"
 if (-not (Test-Path (Join-Path $ffx 'Kits\FidelityFX\framegeneration\include\ffx_framegeneration.h'))) {
-    Step 'Fetching the AMD FidelityFX-SDK (v2.3.0: API headers and signed binaries)'
+    Step "Fetching the AMD FidelityFX-SDK (${ffxVersion}: API headers and signed binaries)"
     if (-not (Test-Path (Join-Path $ffx '.git'))) {
-        Run 'git clone FidelityFX' { git clone --depth 1 --branch v2.3.0 --filter=blob:none --sparse https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $ffx }
+        Run 'git clone FidelityFX' { git clone --depth 1 --branch $ffxVersion --filter=blob:none --sparse https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $ffx }
     }
     Push-Location $ffx
     try {
         Run 'sparse checkout' { git sparse-checkout set Kits/FidelityFX/api/include Kits/FidelityFX/upscalers/include Kits/FidelityFX/framegeneration/include Kits/FidelityFX/signedbin }
     } finally { Pop-Location }
+}
+$agilityVersion = '1.620.2'
+$agilityHash = '70489669C2BBEAF318B62D72B0AC3E753D521387BFC848C9763791C4E920BFCC'
+$agility = Join-Path $work "agility-$agilityVersion"
+if (-not (Test-Path (Join-Path $agility 'build\native\include\d3d12.h'))) {
+    Step "Fetching the DirectX 12 Agility SDK $agilityVersion (headers and D3D12Core.dll)"
+    $agilityZip = Join-Path $work "agility-$agilityVersion.zip"
+    $agilityUrl = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/$agilityVersion/microsoft.direct3d.d3d12.$agilityVersion.nupkg"
+    Invoke-WebRequest -UseBasicParsing $agilityUrl -OutFile $agilityZip
+    $actualHash = (Get-FileHash -Algorithm SHA256 $agilityZip).Hash
+    if ($actualHash -ne $agilityHash) {
+        Remove-Item $agilityZip -Force -ErrorAction SilentlyContinue
+        Fail "DirectX 12 Agility SDK SHA-256 mismatch: expected $agilityHash, got $actualHash."
+    }
+    Expand-Archive $agilityZip -DestinationPath $agility -Force
+    Remove-Item $agilityZip -Force
 }
 
 # ---- build -------------------------------------------------------------------------------------
@@ -179,7 +196,8 @@ try {
         cmake --preset win-amd64 -DREXGLUE_ENABLE_FIDELITYFX=ON "-DGOW2_DEV_TOOLS=$devFlag" `
             -DREXGLUE_USE_D3D12=ON "-DREXGLUE_USE_VULKAN=$vulkanFlag" `
             "-DGOW2_DLSS_SDK=$($dlssForCmake.Replace([string][char]92, '/'))" `
-            "-DGOW2_FFX_SDK=$($ffx.Replace([string][char]92, '/'))/Kits/FidelityFX"
+            "-DGOW2_FFX_SDK=$($ffx.Replace([string][char]92, '/'))/Kits/FidelityFX" `
+            "-DREXGLUE_AGILITY_SDK_DIR=$($agility.Replace([string][char]92, '/'))/build/native"
     }
     Step 'Building rexruntime.dll and rexgpu-xenos.dll (this takes a while)'
     Run 'cmake build' { cmake --build --preset win-amd64-release --target rexruntime rexgpu-xenos }
@@ -190,6 +208,7 @@ Step 'Installing the DLLs'
 $sdkOut = Join-Path $sdk 'out'
 # The game build copies every DLL found here, so drop what an older run left behind.
 Get-ChildItem $outDir -Filter *.dll | Remove-Item -Force
+if (Test-Path (Join-Path $outDir 'D3D12')) { Remove-Item (Join-Path $outDir 'D3D12') -Recurse -Force }
 foreach ($dll in 'rexruntime.dll', 'rexgpu-xenos.dll') {
     # The SDK is multi-config (out\...\<Config>\); prefer the Release output.
     $src = Get-ChildItem $sdkOut -Recurse -Filter $dll -ErrorAction SilentlyContinue |
@@ -220,6 +239,14 @@ $ffxRuntime = Get-Item (Join-Path $sdk 'bin\amd_fidelityfx_dx12.dll') -ErrorActi
 if (-not $ffxRuntime) { Fail "amd_fidelityfx_dx12.dll was not built in $sdk\bin (REXGLUE_ENABLE_FIDELITYFX build)." }
 Copy-Item $ffxRuntime.FullName $outDir -Force
 Write-Host "  amd_fidelityfx_dx12.dll <- $($ffxRuntime.FullName)"
+$agilityCore = Join-Path $agility 'build\native\bin\x64\D3D12Core.dll'
+if (-not (Test-Path $agilityCore)) { Fail "D3D12Core.dll was not found in the DirectX 12 Agility SDK ($agilityCore)." }
+$agilityLicense = Join-Path $agility 'LICENSE.txt'
+$agilityOut = Join-Path $outDir 'D3D12'
+New-Item -ItemType Directory -Force $agilityOut | Out-Null
+Copy-Item $agilityCore $agilityOut -Force
+Write-Host "  D3D12\D3D12Core.dll <- $agilityCore"
+Copy-Item $agilityLicense $agilityOut -Force
 
 if ($withoutDlss) {
     Step 'Checking that no NVIDIA NGX code was built in'

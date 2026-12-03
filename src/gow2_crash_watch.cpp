@@ -13,7 +13,9 @@
 #include <cstring>
 #include <exception>
 #include <stdlib.h>
+#include <string>
 
+#include <rex/cvar.h>
 #include <rex/logging/api.h>
 #include <rex/ppc/func.h>
 #include <rex/runtime.h>
@@ -553,12 +555,25 @@ void __cdecl OnPureCall() {
   std::abort();
 }
 
+// GPU crash dumps (DirectX Dump Files, SDK patch 0105) go next to the minidumps unless the player chose a folder.
+void PointGpuDumpsAtCrashFolder() {
+  if (rex::cvar::GetFlagSource("d3d12_gpu_dump_dir") != rex::cvar::Source::kDefault) {
+    return;
+  }
+  char base[MAX_PATH];
+  if (!CrashBaseDir(base, sizeof(base) - 8)) {
+    return;
+  }
+  rex::cvar::SetFlagByName("d3d12_gpu_dump_dir", std::string(base) + "crash");
+}
+
 }  // namespace
 
 namespace rex::glue {
 
 void InstallCrashWatch() {
   RotateCrashLog();
+  PointGpuDumpsAtCrashFolder();
   HMODULE self = GetModuleHandleA(nullptr);
   g_image_base = reinterpret_cast<uintptr_t>(self);
   auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(

@@ -170,7 +170,7 @@ Las voces (inglés, español latino o francés; `gow2_voice_language`) y los sub
 - `gow2_aniso16` — filtrado anisotrópico 16x.
 - `gow2_ao_upscaling_fix` — oclusión ambiental sin artefactos al escalar.
 - `gow2_dof_upscaling_fix` — profundidad de campo sin artefactos al escalar.
-- `gow2_temporal`, `gow2_upscaler` — reescalado temporal: `gow2_temporal = true` con `gow2_upscaler = "fsr4"` (Radeon RX 7000/9000) o `"fsr3"`; apagado por defecto (solo Direct3D 12).
+- `gow2_temporal`, `gow2_upscaler` — reescalado temporal: `gow2_temporal = true` con `gow2_upscaler = "fsr4"` (Radeon RX 6000/7000/9000 donde el driver de AMD lo ofrece) o `"fsr3"`; apagado por defecto (solo Direct3D 12).
 - `mnk_sensitivity` — sensibilidad del mouse.
 - `gow2_save_dir` — carpeta de partidas guardadas, ajustes del perfil y logros; apúntala a una carpeta de OneDrive, Google Drive o Dropbox para tener la campaña en la nube ([docs/SAVES.md](docs/SAVES.md)).
 
@@ -190,7 +190,7 @@ Hospital del capítulo 2, tasa de cuadros desbloqueada: unos 260 fps a 1440p int
 
 - Resolución nativa mediante `resolution_scale` (ver Ajustes).
 - FSR: el runtime de la versión viene compilado con AMD FidelityFX. `present_effect = "fsr"` renderiza con un `resolution_scale` menor y reescala con FSR 1 más nitidez; `"cas"` solo aplica nitidez. Medido con `resolution_scale = 1` y FSR 1 a 1440p: unos 85 fps en el Acto 1. Desde la 0.4.2 el suavizado de FSR, la nitidez de CAS y el tramado cambian al instante desde PC Options, sin reiniciar.
-- Reescalado temporal: FSR 4.1 en Radeon RX 7000/9000 y FSR 3.1 en otras GPU, con las DLL firmadas del FidelityFX SDK 2.3 de AMD, portados de la recompilación de Gears of War: Judgment. Apagado por defecto: elígelo en Opciones de PC > Gráficos > Reescalador (o pon `gow2_temporal = true` y `gow2_upscaler = "fsr4"` o `"fsr3"`), y baja `resolution_scale` para que el reescalador tenga margen. FSR 4 se comprobó en el juego con una Radeon RX 7800 XT (de 1280x704 a 2560x1408).
+- Reescalado temporal: FSR 4.1 en Radeon RX 6000/7000/9000 (RX 6000 desde el FSR SDK 2.4, donde el driver de AMD lo ofrece) y FSR 3.1 en otras GPU, con las DLL firmadas del FSR SDK 2.4 de AMD, portados de la recompilación de Gears of War: Judgment. Apagado por defecto: elígelo en Opciones de PC > Gráficos > Reescalador (o pon `gow2_temporal = true` y `gow2_upscaler = "fsr4"` o `"fsr3"`), y baja `resolution_scale` para que el reescalador tenga margen. FSR 4 se comprobó en el juego con una Radeon RX 7800 XT (de 1280x704 a 2560x1408).
 - HDR10 (0.4.0, Direct3D 12): Opciones de PC > Pantalla > HDR y reiniciar, con HDR activado en Windows. El blanco de papel y el brillo máximo se ajustan; el log dice `HDR10: on (...)` o por qué quedó apagado. Se buscan testers: [#47](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/47).
 - Generación de cuadros FSR (0.4.0, Direct3D 12): Opciones de PC > Gráficos > Generación de cuadros = FSR (4 o 3), con el reescalador FSR 3.1 o FSR 4, y reiniciar. Usa la generación de FSR 4 donde el driver la ofrece (hoy Radeon RX 9000) y FSR 3 en las demás. Duplica los fotogramas mostrados; con el tope para VRR (`gow2_fps_cap = -1`) el tope queda a la mitad para que la tasa duplicada no pase la del monitor. Se buscan testers: [#48](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/48).
 - Capturas con F12 (0.4.0): la imagen del juego sin menús en PNG en `Imágenes\Gears of War 2 PC` (Opciones de PC > Sistema).

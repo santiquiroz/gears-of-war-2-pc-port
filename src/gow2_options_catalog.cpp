@@ -376,7 +376,7 @@ void AddGraphicsUpscaling(std::vector<Setting>& out) {
       .choices = {
           C("off", "Off", "Apagado"),
           C("fsr3", "AMD FSR 3.1"),
-          C("fsr4", "AMD FSR 4 (Radeon RX 7000/9000)"),
+          C("fsr4", "AMD FSR 4 (Radeon RX 6000/7000/9000)"),
       }});
   out.push_back(Setting{
       .id = "gow2_frame_generation",
@@ -412,7 +412,7 @@ void AddGraphicsUpscaling(std::vector<Setting>& out) {
       .choices = {
           C("off", "Off", "Apagado"),
           C("fsr3", "AMD FSR 3.1"),
-          C("fsr4", "AMD FSR 4 (Radeon RX 7000/9000)"),
+          C("fsr4", "AMD FSR 4 (Radeon RX 6000/7000/9000)"),
           C("dlss", "NVIDIA DLSS"),
       }});
   out.push_back(Setting{

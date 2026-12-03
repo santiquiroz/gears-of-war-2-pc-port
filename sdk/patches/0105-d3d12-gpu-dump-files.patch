@@ -1,0 +1,274 @@
+diff --git a/include/rex/ui/d3d12/gpu_dump_options.h b/include/rex/ui/d3d12/gpu_dump_options.h
+new file mode 100644
+index 0000000..5f59fd7
+--- /dev/null
++++ b/include/rex/ui/d3d12/gpu_dump_options.h
+@@ -0,0 +1,55 @@
++// Driver-option selection for Direct3D 12 GPU crash dump files.
++#pragma once
++
++#include <algorithm>
++#include <cctype>
++#include <cstdint>
++#include <string_view>
++
++namespace rex::ui::d3d12::gpu_dump {
++
++inline constexpr uint32_t kNoOverhead = 0x1;
++inline constexpr uint32_t kMediumOverhead = 0x2;
++inline constexpr uint32_t kHighOverhead = 0x4;
++inline constexpr uint32_t kNoData = 0x8;
++inline constexpr uint32_t kEventMarkers = 0x40;
++
++enum class DumpLevel { kOff, kLow, kMedium, kHigh };
++
++inline DumpLevel ParseDumpLevel(std::string_view text) {
++  std::string_view words[] = {"off", "low", "medium", "high"};
++  for (size_t i = 0; i < std::size(words); ++i) {
++    if (std::equal(text.begin(), text.end(), words[i].begin(), words[i].end(),
++                   [](char a, char b) {
++                     return std::tolower(static_cast<unsigned char>(a)) ==
++                            std::tolower(static_cast<unsigned char>(b));
++                   })) {
++      return static_cast<DumpLevel>(i);
++    }
++  }
++  return DumpLevel::kLow;
++}
++
++inline uint32_t PickDriverOptions(DumpLevel level, uint32_t supported_mask) {
++  uint32_t options = kNoOverhead;
++  switch (level) {
++    case DumpLevel::kOff:
++      return kNoData;
++    case DumpLevel::kMedium:
++      if (supported_mask & kMediumOverhead) options = kMediumOverhead;
++      break;
++    case DumpLevel::kHigh:
++      if (supported_mask & kHighOverhead) {
++        options = kHighOverhead;
++      } else if (supported_mask & kMediumOverhead) {
++        options = kMediumOverhead;
++      }
++      break;
++    case DumpLevel::kLow:
++      break;
++  }
++  if (supported_mask & kEventMarkers) options |= kEventMarkers;
++  return options;
++}
++
++}  // namespace rex::ui::d3d12::gpu_dump
+diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
+index 4c2b4e0..77531d1 100644
+--- a/src/ui/CMakeLists.txt
++++ b/src/ui/CMakeLists.txt
+@@ -197,3 +197,10 @@ if(REXGLUE_USE_D3D12)
+     target_link_libraries(rexui PUBLIC dxc-headers)
+ endif()
+ 
++set(REXGLUE_AGILITY_SDK_DIR "" CACHE PATH
++    "Agility SDK build/native folder (Microsoft.Direct3D.D3D12 NuGet)")
++if(WIN32 AND REXGLUE_USE_D3D12 AND EXISTS "${REXGLUE_AGILITY_SDK_DIR}/include/d3d12.h")
++    target_include_directories(rexui BEFORE PRIVATE "${REXGLUE_AGILITY_SDK_DIR}/include")
++    message(STATUS "Agility SDK headers: ${REXGLUE_AGILITY_SDK_DIR}/include")
++endif()
++
+diff --git a/src/ui/d3d12/d3d12_provider.cpp b/src/ui/d3d12/d3d12_provider.cpp
+index bc11866..a294ad7 100644
+--- a/src/ui/d3d12/d3d12_provider.cpp
++++ b/src/ui/d3d12/d3d12_provider.cpp
+@@ -10,13 +10,17 @@
+  */
+ 
+ #include <cstdlib>
++#include <filesystem>
++#include <system_error>
+ 
+ #include <rex/cvar.h>
++#include <rex/filesystem.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
+ #include <rex/ui/d3d12/d3d12_immediate_drawer.h>
+ #include <rex/ui/d3d12/d3d12_presenter.h>
+ #include <rex/ui/d3d12/d3d12_provider.h>
++#include <rex/ui/d3d12/gpu_dump_options.h>
+ 
+ #include <malloc.h>
+ 
+@@ -37,6 +41,89 @@ REXCVAR_DEFINE_INT32(d3d12_queue_priority, 1, "UI/D3D12",
+                      "Graphics command queue priority (0=normal, 1=high, 2=realtime)")
+     .range(0, 2);
+ 
++REXCVAR_DEFINE_STRING(d3d12_gpu_dump_files, "low", "UI/D3D12",
++                      "DirectX GPU dump files on device removal: off, low (no overhead), medium, "
++                      "high");
++
++REXCVAR_DEFINE_STRING(d3d12_gpu_dump_dir, "", "UI/D3D12",
++                      "Folder that receives a copy of each GPU dump file (empty: only log the "
++                      "path)");
++
++namespace {
++
++#ifdef __ID3D12DeviceDumpFile_INTERFACE_DEFINED__
++
++std::filesystem::path g_gpu_dump_copy_folder;
++bool g_dumps_enabled = false;
++
++UINT OnGpuDumpBegin(UINT64) {
++  return g_dumps_enabled ? 1 : 0;
++}
++
++void OnGpuDumpEnd(const wchar_t* path) {
++  if (path == nullptr) {
++    return;
++  }
++  const std::filesystem::path dump_path(path);
++  const std::string dump_path_utf8 = rex::path_to_utf8(dump_path);
++  if (g_gpu_dump_copy_folder.empty()) {
++    REXLOG_ERROR("GPU dump file written: {}", dump_path_utf8);
++    return;
++  }
++
++  const std::filesystem::path copy_path = g_gpu_dump_copy_folder / dump_path.filename();
++  const std::string copy_path_utf8 = rex::path_to_utf8(copy_path);
++  std::error_code error;
++  std::filesystem::create_directories(g_gpu_dump_copy_folder, error);
++  if (!error) {
++    std::filesystem::copy_file(dump_path, copy_path,
++                               std::filesystem::copy_options::overwrite_existing, error);
++  }
++  if (error) {
++    REXLOG_WARN("GPU dump file written: {} (copy to {} failed: {})", dump_path_utf8,
++                copy_path_utf8, error.message());
++  } else {
++    REXLOG_ERROR("GPU dump file written: {} (copy: {})", dump_path_utf8, copy_path_utf8);
++  }
++}
++
++void ConfigureGpuDumpFiles(ID3D12Device* device) {
++  namespace gpu_dump = rex::ui::d3d12::gpu_dump;
++
++  const gpu_dump::DumpLevel level = gpu_dump::ParseDumpLevel(REXCVAR_GET(d3d12_gpu_dump_files));
++  const std::string copy_folder = REXCVAR_GET(d3d12_gpu_dump_dir);
++  g_gpu_dump_copy_folder = copy_folder.empty() ? std::filesystem::path()
++                                               : rex::to_path(copy_folder);
++
++  D3D12_FEATURE_DATA_DUMP_FILE caps = {};
++  if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_DUMP_FILE, &caps, sizeof(caps))) ||
++      !caps.SupportedByOS) {
++    REXLOG_INFO("GPU dump files: not available on this Windows build");
++    return;
++  }
++
++  Microsoft::WRL::ComPtr<ID3D12DeviceDumpFile> dump_file;
++  if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dump_file)))) {
++    REXLOG_INFO("GPU dump files: ID3D12DeviceDumpFile is not available");
++    return;
++  }
++
++  g_dumps_enabled = level != gpu_dump::DumpLevel::kOff;
++  const uint32_t options =
++      gpu_dump::PickDriverOptions(level, caps.DumpFileDriverOptionsMask);
++  dump_file->ConfigureDumpFile(static_cast<D3D12_DUMP_FILE_DRIVER_OPTIONS>(options));
++  dump_file->SetDumpFileCallbacks(&OnGpuDumpBegin, &OnGpuDumpEnd);
++  // Without a copy folder the runtime would delete the file right after the end callback.
++  dump_file->RetainDumpFile(g_gpu_dump_copy_folder.empty() ? TRUE : FALSE);
++  REXLOG_INFO("GPU dump files: level {} driver tier {} options 0x{:X}",
++              REXCVAR_GET(d3d12_gpu_dump_files), static_cast<uint32_t>(caps.DumpFileDriverTier),
++              options);
++}
++
++#endif  // __ID3D12DeviceDumpFile_INTERFACE_DEFINED__
++
++}  // namespace
++
+ namespace rex::ui::d3d12 {
+ 
+ bool D3D12Provider::IsD3D12APIAvailable() {
+@@ -443,6 +530,9 @@ bool D3D12Provider::Initialize() {
+ 
+   dxgi_factory_ = dxgi_factory;
+   device_ = device;
++#ifdef __ID3D12DeviceDumpFile_INTERFACE_DEFINED__
++  ConfigureGpuDumpFiles(device);
++#endif
+   direct_queue_ = direct_queue;
+ 
+   // Get descriptor sizes for each type.
+diff --git a/tests/unit/CMakeLists.txt b/tests/unit/CMakeLists.txt
+index e383d76..cd9f1ad 100644
+--- a/tests/unit/CMakeLists.txt
++++ b/tests/unit/CMakeLists.txt
+@@ -30,6 +30,7 @@ add_executable(unit_tests
+     graphics/pipeline_cache_file_test.cpp
+     graphics/render_area_test.cpp
+     graphics/camera_cut_test.cpp
++    ui/gpu_dump_options_test.cpp
+ )
+ 
+ target_sources(unit_tests PRIVATE
+diff --git a/tests/unit/ui/gpu_dump_options_test.cpp b/tests/unit/ui/gpu_dump_options_test.cpp
+new file mode 100644
+index 0000000..0db97d3
+--- /dev/null
++++ b/tests/unit/ui/gpu_dump_options_test.cpp
+@@ -0,0 +1,58 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include <rex/ui/d3d12/gpu_dump_options.h>
++
++TEST_CASE("dump level parsing accepts supported words") {
++  namespace dump = rex::ui::d3d12::gpu_dump;
++  CHECK(dump::ParseDumpLevel("off") == dump::DumpLevel::kOff);
++  CHECK(dump::ParseDumpLevel("low") == dump::DumpLevel::kLow);
++  CHECK(dump::ParseDumpLevel("medium") == dump::DumpLevel::kMedium);
++  CHECK(dump::ParseDumpLevel("high") == dump::DumpLevel::kHigh);
++}
++
++TEST_CASE("dump level parsing is case insensitive") {
++  namespace dump = rex::ui::d3d12::gpu_dump;
++  CHECK(dump::ParseDumpLevel("OFF") == dump::DumpLevel::kOff);
++  CHECK(dump::ParseDumpLevel("Low") == dump::DumpLevel::kLow);
++  CHECK(dump::ParseDumpLevel("MeDiUm") == dump::DumpLevel::kMedium);
++  CHECK(dump::ParseDumpLevel("HIGH") == dump::DumpLevel::kHigh);
++}
++
++TEST_CASE("invalid dump levels default to low") {
++  namespace dump = rex::ui::d3d12::gpu_dump;
++  CHECK(dump::ParseDumpLevel("") == dump::DumpLevel::kLow);
++  CHECK(dump::ParseDumpLevel("garbage") == dump::DumpLevel::kLow);
++  CHECK(dump::ParseDumpLevel("low overhead") == dump::DumpLevel::kLow);
++}
++
++TEST_CASE("dump options with no supported driver options") {
++  namespace dump = rex::ui::d3d12::gpu_dump;
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kOff, 0) == dump::kNoData);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kLow, 0) == dump::kNoOverhead);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kMedium, 0) == dump::kNoOverhead);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kHigh, 0) == dump::kNoOverhead);
++}
++
++TEST_CASE("dump options with medium overhead only") {
++  namespace dump = rex::ui::d3d12::gpu_dump;
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kOff, dump::kMediumOverhead) == dump::kNoData);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kLow, dump::kMediumOverhead) ==
++        dump::kNoOverhead);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kMedium, dump::kMediumOverhead) ==
++        dump::kMediumOverhead);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kHigh, dump::kMediumOverhead) ==
++        dump::kMediumOverhead);
++}
++
++TEST_CASE("dump options with all tested driver capabilities") {
++  namespace dump = rex::ui::d3d12::gpu_dump;
++  constexpr uint32_t kMask =
++      dump::kMediumOverhead | dump::kHighOverhead | dump::kEventMarkers;
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kOff, kMask) == dump::kNoData);
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kLow, kMask) ==
++        (dump::kNoOverhead | dump::kEventMarkers));
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kMedium, kMask) ==
++        (dump::kMediumOverhead | dump::kEventMarkers));
++  CHECK(dump::PickDriverOptions(dump::DumpLevel::kHigh, kMask) ==
++        (dump::kHighOverhead | dump::kEventMarkers));
++}
