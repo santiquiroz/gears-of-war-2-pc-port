@@ -153,13 +153,14 @@ endif()
 # libgow2.so: SDL_main (the SDK's SDL entry point) and the port's own code
 #----------------------------------------------------------------------------------------------
 # Every source of the Windows build except the Windows-only ones: gow2_xam_input_guard.cpp and
-# gow2_utf8_guard.cpp rewrite x86 code and gow2_crash_watch.cpp is SEH; gow2_android_glue.cpp
-# stands in for them. A new file in src/ is built here too, so a Windows-only one has to be
-# added to this list.
+# gow2_utf8_guard.cpp rewrite x86 code, gow2_crash_watch.cpp is SEH and gow2_agility.cpp holds
+# the D3D12 exports; gow2_android_glue.cpp stands in for the first three. A new file in src/ is
+# built here too, so a Windows-only one has to be added to this list.
 set(GOW2_WINDOWS_ONLY_SOURCES
     gow2_xam_input_guard.cpp
     gow2_utf8_guard.cpp
     gow2_crash_watch.cpp
+    gow2_agility.cpp
 )
 file(GLOB GOW2_SOURCES CONFIGURE_DEPENDS "${GOW2_ROOT}/src/*.cpp")
 foreach(_windows_only IN LISTS GOW2_WINDOWS_ONLY_SOURCES)
