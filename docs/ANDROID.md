@@ -28,6 +28,10 @@ Target device for bring-up: Samsung Galaxy S25 Ultra
 (Snapdragon 8 Elite, Adreno 830, Vulkan 1.3). Controls:
 [`android/README.md`](../android/README.md#controls). [`ANDROID_EXPERIMENTS.md`](ANDROID_EXPERIMENTS.md)
 has the experiments, their results and what comes next.
+
+Phone gyro aiming turns the camera by turning the phone (Device Options > Controls > Gyro aiming:
+`aim` only while holding the left trigger, `always` otherwise). It reads the phone's gyroscope
+through SDL and needs no controller.
 On October 15 (evening), the current build (commit `d65fe7d`) joined a co-op campaign hosted by
 the v0.1.1 PC build over the home LAN; both lobbies listed both players, both loaded Act 1 chapter 2,
 and each player saw the other in game. As the client in the hospital, the phone ran at about 21-24

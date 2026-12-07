@@ -1,0 +1,215 @@
+diff --git a/include/rex/input/sdl/sdl_input_driver.h b/include/rex/input/sdl/sdl_input_driver.h
+index 6e776db..f1b5234 100644
+--- a/include/rex/input/sdl/sdl_input_driver.h
++++ b/include/rex/input/sdl/sdl_input_driver.h
+@@ -82,6 +82,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   void OnControllerDeviceRemovedLocked(const SDL_Event& event);
+   void OnControllerDeviceAxisMotionLocked(const SDL_Event& event);
+   void OnControllerDeviceButtonChangedLocked(const SDL_Event& event);
++  void OnGamepadSensorUpdateLocked(const SDL_Event& event);
+ 
+   inline uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) const;
+   std::optional<size_t> GetControllerIndexFromInstanceID(SDL_JoystickID instance_id);
+@@ -106,4 +107,14 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   uint64_t next_device_id_ = 1;
+ };
+ 
++// Gamepad gyroscope accumulation. Backed by file-static storage in
++// sdl_input_driver.cpp, never InputDriver members: the game subclasses
++// InputDriver against the unpatched headers, so the class layout and vtable
++// must not change.
++// Number of currently open gamepads with the gyro sensor enabled.
++int SdlGamepadGyroCount();
++// Writes the accumulated gyro rotation (radians) since the previous call and
++// zeroes the accumulators. Null pointers are allowed (then only the reset).
++void SdlTakeGamepadGyro(double* out_pitch_rad, double* out_yaw_rad);
++
+ }  // namespace rex::input::sdl
+diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
+index d5cba86..ed687d7 100644
+--- a/src/input/input_system.cpp
++++ b/src/input/input_system.cpp
+@@ -424,3 +424,24 @@ uint64_t LastPhysicalPadActivity(int* out_sdl_gamepad_type) {
+ extern "C" REX_INPUT_EXPORT uint64_t rex_input_get_last_physical_activity(int* out_type) {
+   return rex::input::LastPhysicalPadActivity(out_type);
+ }
++
++extern "C" REX_INPUT_EXPORT int rex_input_take_gamepad_gyro(float* out_pitch_rad, float* out_yaw_rad) {
++  double pitch_rad = 0.0, yaw_rad = 0.0;
++  rex::input::sdl::SdlTakeGamepadGyro(&pitch_rad, &yaw_rad);
++  if (rex::input::sdl::SdlGamepadGyroCount() <= 0) {
++    if (out_pitch_rad) {
++      *out_pitch_rad = 0.0f;
++    }
++    if (out_yaw_rad) {
++      *out_yaw_rad = 0.0f;
++    }
++    return 0;
++  }
++  if (out_pitch_rad) {
++    *out_pitch_rad = static_cast<float>(pitch_rad);
++  }
++  if (out_yaw_rad) {
++    *out_yaw_rad = static_cast<float>(yaw_rad);
++  }
++  return 1;
++}
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index c1441ed..2ff086f 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -14,6 +14,8 @@
+ #include <array>
+ #include <cstdlib>
+ #include <filesystem>
++#include <mutex>
++#include <unordered_map>
+ 
+ #include <rex/assert.h>
+ #include <rex/chrono/clock.h>
+@@ -86,6 +88,41 @@ std::array<uint16_t, 14> CurrentSources() {
+ 
+ }  // namespace
+ 
++namespace {
++
++// Gamepad gyroscope state. File-static rather than InputDriver members: the
++// game subclasses InputDriver against the unpatched headers, so the class
++// layout and vtable must not change.
++struct GyroAngles {
++  double pitch_rad = 0.0;
++  double yaw_rad = 0.0;
++};
++// Last sensor_timestamp (nanoseconds) per gyro-enabled gamepad, keyed by
++// joystick instance id. Presence in the map means the pad is counted.
++struct GyroPadState {
++  uint64_t last_sensor_ts_ns = 0;
++  bool has_last_sample = false;
++};
++std::mutex gyro_mutex;
++GyroAngles gyro_accum;
++std::unordered_map<SDL_JoystickID, GyroPadState> gyro_pads;
++std::atomic<int> gyro_pad_count{0};
++
++}  // namespace
++
++int SdlGamepadGyroCount() { return gyro_pad_count.load(std::memory_order_relaxed); }
++
++void SdlTakeGamepadGyro(double* out_pitch_rad, double* out_yaw_rad) {
++  std::lock_guard<std::mutex> guard(gyro_mutex);
++  if (out_pitch_rad) {
++    *out_pitch_rad = gyro_accum.pitch_rad;
++  }
++  if (out_yaw_rad) {
++    *out_yaw_rad = gyro_accum.yaw_rad;
++  }
++  gyro_accum = GyroAngles{};
++}
++
+ SDLInputDriver::SDLInputDriver(rex::ui::Window* window, size_t window_z_order)
+     : InputDriver(window, window_z_order),
+       sdl_events_initialized_(false),
+@@ -182,6 +219,12 @@ void SDLInputDriver::OnClosing(rex::ui::UIEvent&) {
+       SDL_CloseGamepad(controller.sdl);
+     }
+     controllers_.clear();
++    {
++      std::lock_guard<std::mutex> guard(gyro_mutex);
++      gyro_pads.clear();
++      gyro_accum = GyroAngles{};
++      gyro_pad_count.store(0, std::memory_order_relaxed);
++    }
+     if (SDL_Gamepad_initialized_) {
+       SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+       SDL_Gamepad_initialized_ = false;
+@@ -494,6 +537,9 @@ void SDLInputDriver::ProcessEventLocked(const SDL_Event& event) {
+     case SDL_EVENT_GAMEPAD_BUTTON_UP:
+       OnControllerDeviceButtonChangedLocked(event);
+       break;
++    case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
++      OnGamepadSensorUpdateLocked(event);
++      break;
+     default:
+       break;
+   }
+@@ -530,6 +576,20 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
+   SDL_SetGamepadPlayerIndex(controller, ordinal);
+   NotePhysicalPadType(static_cast<int>(SDL_GetGamepadType(controller)));
+ 
++  // SDL_INIT_GAMEPAD already brings up the sensor plumbing in SDL3, so no
++  // SDL_INIT_SENSOR is needed here; just opt each capable pad into gyro data.
++  if (SDL_GamepadHasSensor(controller, SDL_SENSOR_GYRO) &&
++      SDL_SetGamepadSensorEnabled(controller, SDL_SENSOR_GYRO, true)) {
++    const char* gyro_name = SDL_GetGamepadName(controller);
++    REXLOG_INFO("SDL gamepad gyro enabled on {}", gyro_name ? gyro_name : "?");
++    SDL_Joystick* gyro_joystick = SDL_GetGamepadJoystick(controller);
++    if (gyro_joystick) {
++      std::lock_guard<std::mutex> guard(gyro_mutex);
++      gyro_pads[SDL_GetJoystickID(gyro_joystick)] = GyroPadState{};
++      gyro_pad_count.fetch_add(1, std::memory_order_relaxed);
++    }
++  }
++
+   REXLOG_INFO("SDL OnControllerDeviceAdded: connection order {}, device {}.", ordinal,
+               static_cast<uint64_t>(state.id));
+ }
+@@ -540,7 +600,15 @@ void SDLInputDriver::OnControllerDeviceRemovedLocked(const SDL_Event& event) {
+     REXLOG_WARN("SDL OnControllerDeviceRemoved: Ignored. Unknown device.");
+     return;
+   }
+-  SDL_CloseGamepad(controllers_.at(*idx).sdl);
++  SDL_Gamepad* removed = controllers_.at(*idx).sdl;
++  SDL_Joystick* removed_joystick = SDL_GetGamepadJoystick(removed);
++  if (removed_joystick) {
++    std::lock_guard<std::mutex> guard(gyro_mutex);
++    if (gyro_pads.erase(SDL_GetJoystickID(removed_joystick)) > 0) {
++      gyro_pad_count.fetch_sub(1, std::memory_order_relaxed);
++    }
++  }
++  SDL_CloseGamepad(removed);
+   controllers_.erase(controllers_.begin() + static_cast<ptrdiff_t>(*idx));
+ 
+   // LEDs only. Guest user assignment does not shift, because InputSystem holds
+@@ -668,6 +736,42 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
+   controller.state_changed = true;
+ }
+ 
++void SDLInputDriver::OnGamepadSensorUpdateLocked(const SDL_Event& event) {
++  if (event.gsensor.sensor != SDL_SENSOR_GYRO) {
++    return;
++  }
++  // data[0] is the angular speed around the X axis (pitch, rad/s, positive =
++  // top tilted toward the player), data[1] around the Y axis (yaw, positive =
++  // turning left). Timestamps are nanoseconds; sum every pad that sends one.
++  const double rate_x = static_cast<double>(event.gsensor.data[0]);
++  const double rate_y = static_cast<double>(event.gsensor.data[1]);
++  const uint64_t sensor_ts = event.gsensor.sensor_timestamp;
++  std::lock_guard<std::mutex> guard(gyro_mutex);
++  auto it = gyro_pads.find(event.gsensor.which);
++  if (it == gyro_pads.end()) {
++    // Unknown pad, or removed between the event being posted and drained.
++    return;
++  }
++  GyroPadState& pad = it->second;
++  if (!pad.has_last_sample) {
++    pad.last_sensor_ts_ns = sensor_ts;
++    pad.has_last_sample = true;
++    return;
++  }
++  if (sensor_ts <= pad.last_sensor_ts_ns) {
++    pad.last_sensor_ts_ns = sensor_ts;
++    return;
++  }
++  const uint64_t dt_ns = sensor_ts - pad.last_sensor_ts_ns;
++  pad.last_sensor_ts_ns = sensor_ts;
++  if (dt_ns > 50000000u) {
++    return;
++  }
++  const double dt = static_cast<double>(dt_ns) / 1000000000.0;
++  gyro_accum.pitch_rad += rate_x * dt;
++  gyro_accum.yaw_rad += rate_y * dt;
++}
++
+ std::optional<size_t> SDLInputDriver::GetControllerIndexFromInstanceID(SDL_JoystickID instance_id) {
+   // Loop through our controllers and try to match the given ID.
+   for (size_t i = 0; i < controllers_.size(); i++) {

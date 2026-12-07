@@ -5,6 +5,7 @@
 // through the client's InputAxis as MouseX/MouseY before the original runs.
 
 #include "gow2_mouse_aim.h"
+#include "gow2_gyro.h"
 #include "gow2_host_ui.h"
 
 #ifdef _WIN32
@@ -195,7 +196,14 @@ PPCFunc* g_friction_orig = nullptr;
 PPCFunc* g_axis_orig = nullptr;
 rex::runtime::FunctionDispatcher* g_dispatcher = nullptr;
 
-AxisSent InjectMouseLook(PPCContext& ctx, uint8_t* base, uint32_t viewport, MouseCounts counts,
+gyro::LookAxes MouseLookAxes(MouseCounts counts) {
+  const double scale = REXCVAR_GET(gow2_mouse_scale);
+  double y = -counts.dy * scale;
+  if (REXCVAR_GET(gow2_mouse_invert_y)) y = -y;
+  return {counts.dx * scale, y};
+}
+
+AxisSent InjectMouseLook(PPCContext& ctx, uint8_t* base, uint32_t viewport, gyro::LookAxes axes,
                          double delta_time) {
   AxisSent sent;
   const uint32_t client = LoadGuestU32(base, viewport + kViewportClientOff);
@@ -209,10 +217,8 @@ AxisSent InjectMouseLook(PPCContext& ctx, uint8_t* base, uint32_t viewport, Mous
   if (axis_fn == 0 || !g_dispatcher) return sent;
   PPCFunc* fn = g_dispatcher->GetFunction(axis_fn);
   if (!fn) return sent;
-  const double scale = REXCVAR_GET(gow2_mouse_scale);
-  const double x = counts.dx * scale;
-  double y = -counts.dy * scale;
-  if (REXCVAR_GET(gow2_mouse_invert_y)) y = -y;
+  const double x = axes.x;
+  const double y = axes.y;
   if (x != 0) {
     const AxisCall cx = CallClientInputAxis(ctx, base, fn, client, viewport, mouse_x, x, delta_time);
     if (cx.ran) sent.x = x;
@@ -264,9 +270,13 @@ void ProcessInputHook(PPCContext& ctx, uint8_t* base) {
   const double delta_time = ctx.f1.f64;
   const uint32_t viewport = ctx.r3.u32;
   const MouseCounts counts = DrainMouseBank();
+  gyro::LookAxes axes = MouseLookAxes(counts);
+  const gyro::LookAxes gyro_axes = TakeGyroLookAxes(delta_time, base);
+  axes.x += gyro_axes.x;
+  axes.y += gyro_axes.y;
   AxisSent sent;
-  if (!HostUiOpen() && (counts.dx != 0 || counts.dy != 0) && viewport != 0)
-    sent = InjectMouseLook(ctx, base, viewport, counts, delta_time);
+  if (!HostUiOpen() && viewport != 0 && (axes.x != 0 || axes.y != 0))
+    sent = InjectMouseLook(ctx, base, viewport, axes, delta_time);
   MaybeLogMouseAim(sent);
   if (ProcessInputListener listener = g_process_input_listener.load(std::memory_order_acquire))
     listener(ctx, base, viewport, delta_time);
@@ -302,6 +312,16 @@ void AxisAccumulateHook(PPCContext& ctx, uint8_t* base) {
 
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_hooks_installed{false};
+std::atomic<bool> g_mouse_look{false};
+
+void ReportHooksOff(bool mouse, const char* why) {
+  if (!mouse) {
+    REXLOG_WARN("INPUTHOOK ProcessInput hooks off ({}); gyro aiming unavailable", why);
+    return;
+  }
+  rex::cvar::SetFlagByName("mnk_mouse_stick", "true");
+  REXLOG_WARN("MOUSEAIM native mouse look off ({}); the mouse drives the right stick", why);
+}
 
 }  // namespace
 
@@ -310,7 +330,8 @@ void SetProcessInputListener(ProcessInputListener listener) {
 }
 
 bool NativeMouseAimInstalled() {
-  return g_hooks_installed.load(std::memory_order_acquire);
+  return g_hooks_installed.load(std::memory_order_acquire) &&
+         g_mouse_look.load(std::memory_order_acquire);
 }
 
 void DiscardNativeMouseInput() {
@@ -332,8 +353,8 @@ void PrepareNativeMouseAim() {
 }
 
 void InstallNativeMouseAim(rex::ui::Window* window) {
-  if (!NativeMouseAimWanted()) return;
   if (g_installed.exchange(true, std::memory_order_acq_rel)) return;
+  const bool mouse = NativeMouseAimWanted();
   rex::Runtime* runtime = rex::Runtime::instance();
   rex::runtime::FunctionDispatcher* dispatcher =
       runtime ? runtime->function_dispatcher() : nullptr;
@@ -358,8 +379,7 @@ void InstallNativeMouseAim(rex::ui::Window* window) {
     if (!process_input || !friction || !axis) why = "guest function missing from dispatcher";
   }
   if (why) {
-    rex::cvar::SetFlagByName("mnk_mouse_stick", "true");
-    REXLOG_WARN("MOUSEAIM native mouse look off ({}); the mouse drives the right stick", why);
+    ReportHooksOff(mouse, why);
     return;
   }
   g_dispatcher = dispatcher;
@@ -372,13 +392,18 @@ void InstallNativeMouseAim(rex::ui::Window* window) {
     dispatcher->SetFunction(kProcessInputFn, g_process_input_orig);
     dispatcher->SetFunction(kFrictionFn, g_friction_orig);
     dispatcher->SetFunction(kAxisFn, g_axis_orig);
-    rex::cvar::SetFlagByName("mnk_mouse_stick", "true");
-    REXLOG_WARN("MOUSEAIM native mouse look off (hook install failed); the mouse drives the right stick");
+    ReportHooksOff(mouse, "hook install failed");
     return;
   }
-  window->AddInputListener(&g_mouse_listener, 1);
+  if (mouse) window->AddInputListener(&g_mouse_listener, 1);
+  g_mouse_look.store(mouse, std::memory_order_release);
   g_hooks_installed.store(true, std::memory_order_release);
-  REXLOG_INFO("MOUSEAIM native mouse look on (ProcessInput, friction target, axis hooks installed)");
+  if (mouse) {
+    REXLOG_INFO("MOUSEAIM native mouse look on (ProcessInput, friction target, axis hooks installed)");
+  } else {
+    REXLOG_INFO("INPUTHOOK ProcessInput hooks on for gyro (mouse look off)");
+  }
+  InitGyro();
 }
 
 }  // namespace rex::glue
