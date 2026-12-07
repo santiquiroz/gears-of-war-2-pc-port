@@ -34,6 +34,8 @@ final class LaunchOptionsScreen {
         void play(boolean safeMode);
 
         void chooseGpuDriver();
+
+        void installBundledGpuDriver();
     }
 
     private final Activity activity;
@@ -113,6 +115,7 @@ final class LaunchOptionsScreen {
         column.addView(text(activity.getString(R.string.launch_gpu_driver), 16), spaced());
         column.addView(gpuDriver);
         column.addView(button(R.string.launch_gpu_driver_choose, v -> actions.chooseGpuDriver()), spaced());
+        column.addView(button(R.string.launch_gpu_driver_bundled, v -> actions.installBundledGpuDriver()), spaced());
         column.addView(gpuDriverRemove, spaced());
         column.addView(text(activity.getString(R.string.launch_gpu_driver_hint), 14));
         refreshGpuDriver();

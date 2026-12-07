@@ -65,6 +65,11 @@ linker resolves them (own `DT_NEEDED` closure, API-29 system stubs), that only a
 libraries are needed, that only `libSDL3.so` defines SDL, and that every segment and every library
 in the APK is 16 KB aligned.
 
+Gradle also downloads one optional GPU driver, StevenMXZ's Turnip v27.0.0-R3 (freedreno_turnip-CI
+v40, 2.5 MB), checks its SHA-256 and packs it as `assets/gpu_drivers/turnip.zip`; the task is
+`fetchBundledGpuDriver` and the URL and hash live at the top of `android/app/build.gradle`. A build
+without network needs that zip already in `android/app/build/generated/bundledGpuDriver`.
+
 `libgow2.so` exports only `SDL_main`, which `SDLActivity` finds with `dlsym`; the version script
 `android/gamelibs/libgow2.map` keeps the recompiled code's ~98,000 symbols local. That shrank
 `libgow2.so` in the APK from 62.2 MB to 52.0 MB (the whole APK, packed from scratch, is 67.6 MB)

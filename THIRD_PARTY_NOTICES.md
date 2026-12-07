@@ -147,8 +147,9 @@ Not included in the release. The DLSS SDK license does not allow it to become pa
 
 The APK (`lib/arm64-v8a`) holds seven native libraries built from source by
 `scripts/build-android.ps1`, the Java activity of the port with SDL's Java classes,
-and the license texts in `assets/licenses/` (`LICENSE`, this file,
-`LICENSE.SDL3.txt` and `LICENSE.SGSR.txt`). It holds no game files. The libraries contain the
+the license texts in `assets/licenses/` (`LICENSE`, this file,
+`LICENSE.SDL3.txt` and `LICENSE.SGSR.txt`) and an optional GPU driver package in
+`assets/gpu_drivers/turnip.zip`. It holds no game files. The libraries contain the
 components below; components already described above (ReXGlue SDK, gears-judgement-recomp,
 TinySHA1, the SDL3 Android project template) apply to the APK as well.
 
@@ -220,6 +221,15 @@ TinySHA1, the SDL3 Android project template) apply to the APK as well.
 ### libc++_shared.so
 
 - LLVM libc++ and libc++abi from the Android NDK r30-beta1 (30.0.14904198), unmodified.
+
+### assets/gpu_drivers/turnip.zip
+
+- Mesa's Turnip, the Vulkan driver for Adreno GPUs, as built and packaged for AdrenoTools by
+  StevenMXZ (`Turnip_v27.0.0-R3.zip` of
+  [freedreno_turnip-CI v40](https://github.com/StevenMXZ/freedreno_turnip-CI/releases/tag/v40),
+  SHA-256 `3a3da776b614550fe8822363bfe7bacca8bc22a5e743d221c196333a54a07add`), unmodified. The
+  Gradle build downloads it and checks that hash. The app copies it into its private files folder
+  only when the player chooses it in the launch options.
 
 ## Windows release zip
 
@@ -1078,6 +1088,38 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - Description: LZX decompression for XEX images (librexruntime.so, linked statically).
 - Copyright: (C) 2003-2019 Stuart Caie <kyzer@cabextract.org.uk>
 - License: GNU LGPL version 2.1. Full text below (LGPL 2.1).
+
+### Mesa (Turnip)
+
+- Project: [Mesa](https://gitlab.freedesktop.org/mesa/mesa) (commit `c5ef4bdf`), built by
+  [StevenMXZ/freedreno_turnip-CI](https://github.com/StevenMXZ/freedreno_turnip-CI) (release v40).
+- Description: Turnip, the Vulkan driver for Adreno GPUs (`assets/gpu_drivers/turnip.zip` in the
+  APK, `libvulkan_freedreno.so`).
+- Copyright: (c) 2016 Red Hat; (c) 2016 Bas Nieuwenhuizen; (c) 2015 Intel Corporation (anv, on
+  which Turnip is partly based); and the other Mesa contributors named in each source file.
+- License: MIT for most of Mesa; individual files may carry their own license (Mesa's
+  `docs/license.rst` and `licenses/` directory). MIT text below (Mesa's wording).
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
 
 ### miniz
 

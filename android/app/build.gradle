@@ -31,6 +31,70 @@ def gameLibsDir = file(providers.gradleProperty('gow2.gameLibs.dir').getOrNull()
         ?: rootProject.file('../out/android/jniLibs'))
 def gameLibraryNames = ['libSDL3.so', 'librexruntime.so', 'librexgpu-xenos.so', 'libgow2.so', 'libc++_shared.so']
 
+def bundledGpuDriverUrl = 'https://github.com/StevenMXZ/freedreno_turnip-CI/releases/download/v40/Turnip_v27.0.0-R3.zip'
+def bundledGpuDriverSha256 = '3a3da776b614550fe8822363bfe7bacca8bc22a5e743d221c196333a54a07add'
+def bundledGpuDriverAsset = 'gpu_drivers/turnip.zip'
+def bundledGpuDriverDir = layout.buildDirectory.dir('generated/bundledGpuDriver')
+
+abstract class FetchBundledGpuDriver extends DefaultTask {
+    @Input
+    abstract Property<String> getUrl()
+
+    @Input
+    abstract Property<String> getSha256()
+
+    @Input
+    abstract Property<String> getAssetPath()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void fetchDriver() {
+        File target = new File(outputDir.get().asFile, assetPath.get())
+        if (target.isFile() && sha256Of(target) == sha256.get()) {
+            return
+        }
+        target.parentFile.mkdirs()
+        File part = new File(target.path + '.part')
+        download(url.get(), part)
+        String actual = sha256Of(part)
+        if (actual != sha256.get()) {
+            part.delete()
+            throw new GradleException("Bundled GPU driver ${url.get()} has SHA-256 ${actual}, expected ${sha256.get()}.")
+        }
+        java.nio.file.Files.move(part.toPath(), target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    private String sha256Of(File file) {
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance('SHA-256')
+        file.withInputStream { stream ->
+            byte[] buffer = new byte[8192]
+            int read
+            while ((read = stream.read(buffer)) != -1) {
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().collect { String.format('%02x', it) }.join('')
+    }
+
+    private void download(String sourceUrl, File destination) {
+        URI.create(sourceUrl).toURL().withInputStream { stream ->
+            java.nio.file.Files.copy(stream, destination.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+// The APK ships a known-good Turnip build as an asset so Adreno devices can install it opt-in.
+def fetchBundledGpuDriver = tasks.register('fetchBundledGpuDriver', FetchBundledGpuDriver) {
+    url = bundledGpuDriverUrl
+    sha256 = bundledGpuDriverSha256
+    assetPath = bundledGpuDriverAsset
+    outputDir = bundledGpuDriverDir
+}
+
 android {
     namespace = 'com.santiquiroz.gow2recomp'
     compileSdk = 36
@@ -43,6 +107,7 @@ android {
         versionCode = portVersionCode
         versionName = portVersion
         buildConfigField 'boolean', 'GAME_LIBRARIES', gameLibraries.toString()
+        buildConfigField 'String', 'BUNDLED_GPU_DRIVER_ASSET', "\"${bundledGpuDriverAsset}\""
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -93,6 +158,13 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.all { test ->
+            test.dependsOn(fetchBundledGpuDriver)
+            test.systemProperty('gow2.bundledGpuDriver', new File(bundledGpuDriverDir.get().asFile, bundledGpuDriverAsset).absolutePath)
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled = false
@@ -135,6 +207,7 @@ def copyLicenseAssets = tasks.register('copyLicenseAssets', CopyLicenseAssets) {
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyLicenseAssets, { it.outputDir })
+        variant.sources.assets?.addGeneratedSourceDirectory(fetchBundledGpuDriver, { it.outputDir })
     }
 }
 

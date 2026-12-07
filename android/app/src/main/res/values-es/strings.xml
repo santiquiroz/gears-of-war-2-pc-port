@@ -23,8 +23,9 @@
     <string name="launch_gpu_driver">Driver de GPU</string>
     <string name="launch_gpu_driver_system">El driver del teléfono</string>
     <string name="launch_gpu_driver_choose">Elegir un driver (.zip)</string>
+    <string name="launch_gpu_driver_bundled">Usar el Turnip incluido (v27.0.0-R3)</string>
     <string name="launch_gpu_driver_remove">Usar el driver del teléfono</string>
-    <string name="launch_gpu_driver_hint">Solo Adreno: un .zip de Turnip hecho para AdrenoTools (con meta.json). El modo seguro arranca con el driver del teléfono.</string>
+    <string name="launch_gpu_driver_hint">Solo Adreno. El Turnip incluido rindió más que el driver del teléfono en el Adreno 830 (Galaxy S25 Ultra) y no está probado en otros Adreno. También sirve tu propio .zip de Turnip hecho para AdrenoTools (con meta.json). El modo seguro arranca con el driver del teléfono.</string>
     <string name="launch_gpu_driver_installing">Instalando el driver…</string>
     <string name="launch_gpu_driver_failed">No se pudo instalar el driver: %1$s</string>
     <string name="launch_auto">Automático</string>

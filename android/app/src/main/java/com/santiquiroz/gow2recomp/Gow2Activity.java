@@ -203,14 +203,18 @@ public class Gow2Activity extends SDLActivity
             return;
         }
         launchScreen.showStatus(getString(R.string.launch_gpu_driver_installing));
-        installExecutor.execute(() -> installGpuDriver(zipUri));
+        installExecutor.execute(() -> installGpuDriver(() -> getContentResolver().openInputStream(zipUri)));
     }
 
-    private void installGpuDriver(Uri zipUri) {
+    private interface ZipSource {
+        InputStream open() throws IOException;
+    }
+
+    private void installGpuDriver(ZipSource source) {
         String message;
-        try (InputStream zip = getContentResolver().openInputStream(zipUri)) {
+        try (InputStream zip = source.open()) {
             if (zip == null) {
-                throw new IOException("cannot open the chosen file");
+                throw new IOException("cannot open the driver package");
             }
             GpuDriverInstaller.Driver driver = GpuDriverInstaller.install(zip, getFilesDir());
             Log.i(TAG, "GPU driver installed: " + driver.label + " (" + driver.libraryName + ")");
@@ -226,6 +230,15 @@ public class Gow2Activity extends SDLActivity
                 launchScreen.showStatus(status);
             }
         });
+    }
+
+    @Override
+    public void installBundledGpuDriver() {
+        if (launchScreen == null) {
+            return;
+        }
+        launchScreen.showStatus(getString(R.string.launch_gpu_driver_installing));
+        installExecutor.execute(() -> installGpuDriver(() -> getAssets().open(BuildConfig.BUNDLED_GPU_DRIVER_ASSET)));
     }
 
     private void markNativeStarted() {
