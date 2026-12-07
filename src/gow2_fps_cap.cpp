@@ -32,6 +32,11 @@ REXCVAR_DEFINE_INT32(gow2_fps_cap, 0, "Display",
                      "limit. Takes effect at once.")
     .range(-1, 1000);
 
+REXCVAR_DEFINE_BOOL(gow2_fps_cap_adaptive, false, "Display",
+                     "When the frame rate limit cannot be held, step it down to the next rate that "
+                     "divides the display refresh (not below 30), and try the higher rate again later. "
+                     "On by default on Android. Takes effect at once.");
+
 namespace rex::glue {
 
 void BulkSleepNanos(int64_t nanos) {
@@ -186,6 +191,11 @@ void FpsCapTick(const PPCContext& ctx, uint8_t* base) {
   static bool refresh_initialized = false;
   static bool unknown_refresh_logged = false;
   static int64_t next_refresh_query = 0;
+  static AdaptiveFpsCap adaptive;
+  static int last_adaptive_cap = 0;
+  static bool adaptive_started = false;
+  static int64_t previous_frame_start = 0;
+  static bool has_previous_frame_start = false;
   const int selected = REXCVAR_GET(gow2_fps_cap);
   if (!refresh_initialized || selected != selected_cap) {
     selected_cap = selected;
@@ -215,6 +225,33 @@ void FpsCapTick(const PPCContext& ctx, uint8_t* base) {
   double refresh_hz = 0.0;
   if (unlocked) cap = SnapCapToDisplay(cap, &refresh_hz);
 #endif
+  bool adaptive_changed = false;
+  if (unlocked && REXCVAR_GET(gow2_fps_cap_adaptive) && cap > 0) {
+#if defined(__ANDROID__)
+    const double adaptive_hz = refresh_hz;
+#else
+    static double adaptive_hz_cached = 0.0;
+    static int64_t adaptive_hz_next = 0;
+    if (SteadyNowNanos() >= adaptive_hz_next) {
+      adaptive_hz_next = SteadyNowNanos() + kRefreshRetryNanos;
+      adaptive_hz_cached = DisplayRefreshHz();
+    }
+    const double adaptive_hz = adaptive_hz_cached;
+#endif
+    const int64_t now = SteadyNowNanos();
+    const int64_t interval = has_previous_frame_start ? now - previous_frame_start : 0;
+    const int adapted = adaptive.Update(now, interval, cap, adaptive_hz);
+    if (!adaptive_started) {
+      adaptive_started = true;
+      last_adaptive_cap = adapted;
+    } else if (adapted != last_adaptive_cap) {
+      REXLOG_INFO("FPSCAP adaptive limit {} fps (was {}, {}% of frames late)", adapted,
+                  last_adaptive_cap, adaptive.MissedPercent());
+      last_adaptive_cap = adapted;
+      adaptive_changed = true;
+    }
+    cap = adapted;
+  }
   if (cap <= 0) {
     if (logged_cap != 0) {
       pacer.SleepNanos(0, 0);
@@ -225,7 +262,9 @@ void FpsCapTick(const PPCContext& ctx, uint8_t* base) {
   }
   if (cap != logged_cap) {
     logged_cap = cap;
-    if (unlocked && selected_cap == -1 && frame_generation)
+    if (adaptive_changed)
+      ;  // already logged as an adaptive change
+    else if (unlocked && selected_cap == -1 && frame_generation)
       REXLOG_INFO("FPSCAP limit {} fps (frame generation)", cap);
 #if defined(__ANDROID__)
     else if (cap != requested)
@@ -235,7 +274,10 @@ void FpsCapTick(const PPCContext& ctx, uint8_t* base) {
       REXLOG_INFO("FPSCAP limit {} fps", cap);
   }
   PreciseSleepNanos(pacer.SleepNanos(SteadyNowNanos(), cap));
-  pacer.RecordFrameStart(SteadyNowNanos());
+  const int64_t frame_start = SteadyNowNanos();
+  pacer.RecordFrameStart(frame_start);
+  previous_frame_start = frame_start;
+  has_previous_frame_start = true;
 }
 
 [[maybe_unused]] const bool kFpsCapRegistered = (AddEngineTickListener(&FpsCapTick), true);

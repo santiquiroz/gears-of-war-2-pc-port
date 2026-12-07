@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <limits>
 #include <string_view>
+#include <vector>
 
 int g_checks = 0;
 int g_failures = 0;
@@ -176,6 +177,150 @@ void TestGuestVblankHz() {
          "NaN refresh follows the video mode");
 }
 
+void TestAdaptiveRungs() {
+  using rex::glue::AdaptiveRungs;
+  Expect(AdaptiveRungs(40, 120.0) == std::vector<int>{40, 30}, "rungs (40, 120) step to 30");
+  Expect(AdaptiveRungs(45, 90.0) == std::vector<int>{45, 30}, "rungs (45, 90) step to 30");
+  Expect(AdaptiveRungs(30, 60.0) == std::vector<int>{30}, "rungs (30, 60) hold 30");
+  Expect(AdaptiveRungs(36, 144.0) == std::vector<int>{36}, "rungs (36, 144) hold 36");
+  Expect(AdaptiveRungs(60, 120.0) == std::vector<int>{60, 40, 30}, "rungs (60, 120) step down");
+  Expect(AdaptiveRungs(45, 0.0) == std::vector<int>{45, 30}, "rungs (45, unknown) fall back to 30");
+  Expect(AdaptiveRungs(50, 120.0) == std::vector<int>{50, 40, 30}, "rungs (50, 120) lead with the cap");
+}
+
+void TestAdaptiveSteady() {
+  rex::glue::AdaptiveFpsCap adaptive;
+  int64_t now = 1000000000LL;
+  const int64_t exact = 1000000000LL / 40;
+  bool held = true;
+  for (const int64_t end = now + 60000000000LL; now < end;) {
+    now += exact;
+    if (adaptive.Update(now, exact, 40, 120.0) != 40) held = false;
+  }
+  Expect(held, "steady frames at the cap never step down");
+}
+
+void TestAdaptiveStepDown() {
+  rex::glue::AdaptiveFpsCap adaptive;
+  int64_t now = 1000000000LL;
+  const int64_t slow = 1000000000LL / 40 * 13 / 10;
+  int cap = 40;
+  for (const int64_t end = now + 2500000000LL; now < end;) {
+    now += slow;
+    cap = adaptive.Update(now, slow, 40, 120.0);
+  }
+  Expect(cap == 40, "one bad window does not step down");
+  for (const int64_t end = now + 6000000000LL; now < end;) {
+    now += slow;
+    cap = adaptive.Update(now, slow, 40, 120.0);
+  }
+  Expect(cap == 30, "slow frames step 40 -> 30");
+}
+
+void TestAdaptiveSingleBadWindow() {
+  rex::glue::AdaptiveFpsCap adaptive;
+  int64_t now = 1000000000LL;
+  const int64_t slow = 1000000000LL / 40 * 13 / 10;
+  const int64_t exact = 1000000000LL / 40;
+  bool held = true;
+  for (const int64_t end = now + 2000000000LL; now < end;) {
+    now += slow;
+    if (adaptive.Update(now, slow, 40, 120.0) != 40) held = false;
+  }
+  for (const int64_t end = now + 8000000000LL; now < end;) {
+    now += exact;
+    if (adaptive.Update(now, exact, 40, 120.0) != 40) held = false;
+  }
+  Expect(held, "a single bad window followed by normal frames does not step down");
+}
+
+void TestAdaptiveProbeAndBackoff() {
+  rex::glue::AdaptiveFpsCap adaptive;
+  int64_t now = 1000000000LL;
+  const auto period = [](int c) { return 1000000000LL / c; };
+  int cap = 40;
+  while (cap != 30) {
+    const int64_t interval = period(cap) * 13 / 10;
+    now += interval;
+    cap = adaptive.Update(now, interval, 40, 120.0);
+    if (now > 1000000000LL + 30000000000LL) break;
+  }
+  Expect(cap == 30, "slow frames step 40 -> 30 before the probe test");
+  Expect(adaptive.MissedPercent() == 100, "the step down reports 100% late");
+  const int64_t stepped_down = now;
+  int probed = 30;
+  int64_t probe_time = 0;
+  while (now < stepped_down + 32000000000LL) {
+    now += period(cap);
+    cap = adaptive.Update(now, period(cap), 40, 120.0);
+    if (cap != 30) {
+      probed = cap;
+      probe_time = now;
+      break;
+    }
+  }
+  Expect(probed == 40, "the cap probes back up to 40");
+  Expect(probe_time >= stepped_down + 30000000000LL, "the probe waits the 30 s backoff");
+  Expect(probe_time < stepped_down + 31000000000LL, "the probe comes promptly after 30 s");
+  int failed = 40;
+  int64_t fail_time = 0;
+  while (now < probe_time + 11000000000LL) {
+    const int64_t interval = period(cap) * 13 / 10;
+    now += interval;
+    failed = adaptive.Update(now, interval, 40, 120.0);
+    if (failed == 30) {
+      fail_time = now;
+      break;
+    }
+  }
+  Expect(failed == 30, "slow frames fail the probe back to 30");
+  Expect(fail_time > probe_time && fail_time <= probe_time + 10000000000LL,
+         "the failed probe steps down within 10 s");
+  int probed_again = 30;
+  int64_t probe2_time = 0;
+  while (now < fail_time + 62000000000LL) {
+    const int64_t interval = period(cap) * 13 / 10;
+    now += interval;
+    probed_again = adaptive.Update(now, interval, 40, 120.0);
+    if (probed_again == 40) {
+      probe2_time = now;
+      break;
+    }
+  }
+  Expect(probed_again == 40, "a second probe comes after the doubled backoff");
+  Expect(probe2_time >= fail_time + 60000000000LL, "the failed probe doubles the backoff to 60 s");
+  Expect(probe2_time < fail_time + 61000000000LL, "the doubled probe comes promptly after 60 s");
+}
+
+void TestAdaptiveIgnoresPauses() {
+  rex::glue::AdaptiveFpsCap adaptive;
+  Expect(adaptive.MissedPercent() == 0, "no finished window reports 0% late");
+  int64_t now = 1000000000LL;
+  bool held = true;
+  for (const int64_t end = now + 10000000000LL; now < end;) {
+    now += 300000000LL;
+    if (adaptive.Update(now, 300000000LL, 40, 120.0) != 40) held = false;
+  }
+  Expect(held, "300 ms pauses are ignored");
+  Expect(adaptive.MissedPercent() == 0, "ignored pauses leave 0% late");
+}
+
+void TestAdaptiveBaseChangeResets() {
+  rex::glue::AdaptiveFpsCap adaptive;
+  int64_t now = 1000000000LL;
+  const int64_t slow = 1000000000LL / 40 * 13 / 10;
+  int cap = 40;
+  for (const int64_t end = now + 8000000000LL; now < end;) {
+    now += slow;
+    cap = adaptive.Update(now, slow, 40, 120.0);
+  }
+  Expect(cap == 30, "setup steps 40 -> 30");
+  now += slow;
+  Expect(adaptive.Update(now, slow, 60, 120.0) == 60, "a new base cap resets to the top rung");
+  now += slow;
+  Expect(adaptive.Update(now, slow, 0, 120.0) == 0, "base cap 0 returns 0");
+}
+
 int main() {
   TestEffectiveCap();
   TestSnapCapToRefresh();
@@ -190,6 +335,13 @@ int main() {
   TestOneFpsAndRounding();
   TestCapChange();
   TestDisabledCap();
+  TestAdaptiveRungs();
+  TestAdaptiveSteady();
+  TestAdaptiveStepDown();
+  TestAdaptiveSingleBadWindow();
+  TestAdaptiveProbeAndBackoff();
+  TestAdaptiveIgnoresPauses();
+  TestAdaptiveBaseChangeResets();
 
   std::printf("fps_cap_test: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

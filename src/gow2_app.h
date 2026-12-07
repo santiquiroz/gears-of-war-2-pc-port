@@ -487,6 +487,7 @@ class Gow2App : public rex::ReXApp {
     // keeps headroom, and the player can still pick 30, 60 or Off.
     SetLaunchDefault("gow2_unlock_fps", "true");
     SetLaunchDefault("gow2_fps_cap", "45");
+    SetLaunchDefault("gow2_fps_cap_adaptive", "true");
     // One pass instead of FSR 1's EASU + RCAS.
     SetLaunchDefault("present_effect", "sgsr");
     // Rendering the scene at 75 % cuts GPU work per frame by 14 % on an S25 Ultra.
