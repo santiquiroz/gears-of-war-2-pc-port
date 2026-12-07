@@ -3,6 +3,7 @@
 // Host tests of option values, visibility, navigation, and editing.
 #include "gow2_options_model.h"
 #include "gow2_graphics_quality.h"
+#include "gow2_nr_profile.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -689,6 +690,80 @@ void TestInfoAndActionRowsNeverShowChanged() {
   Expect(!rows[IndexOf(f, "run")].changed, "updated action value never shows changed even with an opened baseline");
 }
 
+void TestNrSweetSpot() {
+  std::vector<Setting> catalog;
+  catalog.push_back(MakeRow("upscaler", Kind::kChoice, Tab::kGraphics));
+  catalog.back().choices = {{"off", "Off", "Apagado"}, {"fsr4", "FSR 4", "FSR 4"}};
+  catalog.push_back(MakeRow("gow2_render_scale", Kind::kChoice, Tab::kGraphics));
+  catalog.back().apply = Apply::kRestart;
+  catalog.back().choices = {{"100", "100 %", "100 %"}, {"75", "75 %", "75 %"}};
+  catalog.back().label_en = "Render scale";
+  catalog.push_back(MakeRow("gow2_frame_generation", Kind::kChoice, Tab::kGraphics));
+  catalog.back().apply = Apply::kRestart;
+  catalog.back().choices = {{"off", "Off", "Apagado"}, {"fsr3", "FSR 3", "FSR 3"}};
+  catalog.back().label_en = "Frame generation";
+  catalog.push_back(MakeRow("gow2_nr", Kind::kToggle, Tab::kGraphics));
+  catalog.push_back(MakeRow("gow2_nr_small", Kind::kToggle, Tab::kGraphics));
+  catalog.push_back(MakeRow("gow2_nr_intensity", Kind::kNumber, Tab::kGraphics));
+  catalog.back().min = 0.5; catalog.back().max = 2.0; catalog.back().step = 0.25;
+  catalog.push_back(MakeRow("gow2_nr_sweet_spot", Kind::kAction, Tab::kGraphics));
+
+  FakeValues values;
+  values.current = {{"upscaler", "off"}, {"gow2_render_scale", "100"}, {"gow2_frame_generation", "off"},
+                    {"gow2_nr", "false"}, {"gow2_nr_small", "false"}, {"gow2_nr_intensity", "1.5"}};
+  values.defaults = values.current;
+  Context ctx;
+  State state;
+  CaptureLaunch(state, catalog, values);
+  Open(state, catalog, values, ctx);
+
+  const auto page_rows = PageRows(catalog, VisibleTabs(catalog, values, ctx)[state.tab], state.page, values, ctx);
+  int action_index = -1;
+  for (int i = 0; i < static_cast<int>(page_rows.size()); ++i) {
+    if (page_rows[i]->id == "gow2_nr_sweet_spot") action_index = i;
+  }
+  Expect(action_index >= 0, "sweet spot action is on the page");
+  state.row = action_index;
+  auto outcome = Handle(state, Command::kAccept, catalog, values, ctx);
+  ExpectOutcome(outcome, Outcome::Kind::kChanged, "gow2_nr_sweet_spot", "sweet spot action returns Changed");
+
+  for (const auto& entry : rex::glue::nr_profile::kSweetSpot) {
+    const std::string expected(entry.value);
+    const std::string actual = values.Get(entry.row);
+    Expect(actual == expected, std::string("row ") + std::string(entry.row) + " has sweet spot value " + expected);
+  }
+
+  auto pending = RestartPending(state, catalog, values, ctx);
+  Expect(pending.size() == 2, "restart pending lists two rows");
+  bool has_render = false, has_fg = false;
+  for (const auto& label : pending) {
+    if (label == "Render scale") has_render = true;
+    if (label == "Frame generation") has_fg = true;
+  }
+  Expect(has_render && has_fg, "restart pending includes render scale and frame generation");
+
+  const auto rows = Rows(state, catalog, values, ctx);
+  Expect(!rows[static_cast<size_t>(action_index)].changed, "action row itself never shows changed");
+
+  state = State();
+  values.current = {{"upscaler", "off"}, {"gow2_render_scale", "100"}, {"gow2_frame_generation", "off"},
+                    {"gow2_nr", "false"}, {"gow2_nr_small", "false"}, {"gow2_nr_intensity", "1.5"}};
+  values.defaults = values.current;
+  values.rejected = "gow2_nr_small";
+  CaptureLaunch(state, catalog, values);
+  Open(state, catalog, values, ctx);
+  state.row = action_index;
+  outcome = Handle(state, Command::kAccept, catalog, values, ctx);
+  ExpectOutcome(outcome, Outcome::Kind::kChanged, "gow2_nr_sweet_spot", "sweet spot still returns Changed with rejection");
+
+  Expect(values.Get("upscaler") == "fsr4", "upscaler still set despite rejection");
+  Expect(values.Get("gow2_render_scale") == "75", "render scale still set despite rejection");
+  Expect(values.Get("gow2_frame_generation") == "fsr3", "frame generation still set despite rejection");
+  Expect(values.Get("gow2_nr") == "true", "nr still set despite rejection");
+  Expect(values.Get("gow2_nr_intensity") == "1", "nr intensity still set despite rejection");
+  Expect(values.Get("gow2_nr_small") == "false", "rejected row stays at original value");
+}
+
 void TestRestartPending() {
   Fixture f;
   f.values.current["restart"] = "true";
@@ -939,6 +1014,7 @@ int main() {
   TestQuitPrompt();
   TestPointerCommandsAndRows();
   TestInfoAndActionRowsNeverShowChanged();
+  TestNrSweetSpot();
   TestRestartPending();
   TestQualityPresetTransactions();
   std::printf("options_model_test: %d checks, %d failures\n", g_checks, g_failures);

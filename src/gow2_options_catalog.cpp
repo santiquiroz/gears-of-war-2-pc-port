@@ -509,6 +509,17 @@ void AddGraphicsUpscaling(std::vector<Setting>& out) {
       .visible_if_id = "gow2_nr",
       .visible_if_value = "true"});
   out.push_back(Setting{
+      .id = "gow2_nr_sweet_spot",
+      .tab = Tab::kGraphics,
+      .kind = Kind::kAction,
+      .apply = Apply::kNow,
+      .platforms = kWindows,
+      .need = Need::kNeuralFilter,
+      .label_en = "Apply the neural filter sweet spot",
+      .label_es = "Aplicar el punto fino del filtro neuronal",
+      .help_en = "Sets the upscaler, render scale, frame generation and neural filter to the smoothest balance with the most detail: FSR 4 from a 75 % render scale, frame generation on and the lighter network at strength 1. Render scale and frame generation need a restart.",
+      .help_es = "Ajusta el reescalador, la escala de render, la generación de cuadros y el filtro neuronal al equilibrio más fluido con más detalle: FSR 4 desde una escala de render del 75 %, generación de cuadros activa y la red liviana con intensidad 1. La escala de render y la generación de cuadros requieren reiniciar."});
+  out.push_back(Setting{
       .id = "present_effect",
       .tab = Tab::kGraphics,
       .kind = Kind::kChoice,

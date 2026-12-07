@@ -235,7 +235,7 @@ int CountPage(options::Page page) {
 
 void TestCounts() {
   Expect(CountTab(options::Tab::kDisplay) == 17, "display has 17 rows including the aspect ratio, the field of view, HDR and its brightness settings, the menu size, keep 16:9 shape, the frame counter and the adaptive frame rate limit");
-  Expect(CountTab(options::Tab::kGraphics) == 61, "graphics has 61 rows including frame generation, keep original menus, the graphics API, renderer, draw source, anti-aliasing, quality heading, preset, render scale, 24 settings, texture pack, its folder, the pack builder, three neural filter rows and three preloading controls");
+  Expect(CountTab(options::Tab::kGraphics) == 62, "graphics has 62 rows including frame generation, keep original menus, the graphics API, renderer, draw source, anti-aliasing, quality heading, preset, render scale, 24 settings, texture pack, its folder, the pack builder, four neural filter rows and three preloading controls");
   Expect(CountTab(options::Tab::kControls) == 16, "controls has 16 rows (controller buttons page and gyro aiming added)");
   Expect(CountTab(options::Tab::kTouch) == 6, "touch has 6 rows");
   Expect(CountTab(options::Tab::kMultiplayer) == 17, "multiplayer has 17 rows including friendly fire, Go to player 1 and its key and controller rows, and players 3+ dying ends the game");
@@ -423,6 +423,27 @@ void TestFrameGenerationRow() {
   Expect(frame_generation->choices.size() == 2 && frame_generation->choices[0].value == "off" &&
              frame_generation->choices[1].value == "fsr3",
          "frame generation offers off and fsr3");
+}
+
+void TestNrSweetSpotRow() {
+  const auto* sweet_spot = options::FindSetting("gow2_nr_sweet_spot");
+  Expect(sweet_spot != nullptr, "neural filter sweet spot row exists");
+  if (!sweet_spot) return;
+  Expect(sweet_spot->tab == options::Tab::kGraphics &&
+             sweet_spot->kind == options::Kind::kAction &&
+             sweet_spot->apply == options::Apply::kNow &&
+             sweet_spot->platforms == options::kWindows &&
+             sweet_spot->need == options::Need::kNeuralFilter,
+         "sweet spot is a Windows-only Graphics apply-now action needing neural filter");
+  const auto& catalog = options::Catalog();
+  const auto at = [&](std::string_view id) {
+    for (size_t i = 0; i < catalog.size(); ++i) {
+      if (catalog[i].id == id) return static_cast<int>(i);
+    }
+    return -1;
+  };
+  Expect(at("gow2_nr_sweet_spot") == at("gow2_nr_small") + 1,
+         "sweet spot comes right after gow2_nr_small in catalog order");
 }
 
 void TestSkipIntroRow() {
@@ -666,6 +687,7 @@ int main() {
     TestRenderScaleRow();
     TestGpuBackendRow();
     TestFrameGenerationRow();
+    TestNrSweetSpotRow();
     TestSkipIntroRow();
     TestCoopRequestRows();
     TestUnlockAllChaptersRow();
