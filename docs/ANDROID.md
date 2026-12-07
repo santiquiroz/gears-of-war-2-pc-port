@@ -32,6 +32,12 @@ has the experiments, their results and what comes next.
 Phone gyro aiming turns the camera by turning the phone (Device Options > Controls > Gyro aiming:
 `aim` only while holding the left trigger, `always` otherwise). It reads the phone's gyroscope
 through SDL and needs no controller.
+
+The adaptive frame rate limit (Device Options > Display, on by default on Android) lowers the limit
+to the next rate that divides the screen refresh (120, 60, 40, 30 on a 120 Hz screen) when the phone
+cannot hold it, and tries the higher one again after 30 seconds, up to 4 minutes apart while it
+keeps failing.
+
 On October 15 (evening), the current build (commit `d65fe7d`) joined a co-op campaign hosted by
 the v0.1.1 PC build over the home LAN; both lobbies listed both players, both loaded Act 1 chapter 2,
 and each player saw the other in game. As the client in the hospital, the phone ran at about 21-24

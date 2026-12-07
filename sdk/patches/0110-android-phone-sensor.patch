@@ -1,0 +1,19 @@
+diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+index f2d6bb2..df006d4 100644
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -278,7 +278,13 @@ else()
+ endif()
+ set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+ set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+-set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
++# Android: the phone gyroscope for gyro aiming (SDL_OpenSensor). Controller gyros go through the
++# joystick code and do not need it, so the other platforms keep it off.
++if(ANDROID)
++    set(SDL_SENSOR ON CACHE BOOL "" FORCE)
++else()
++    set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
++endif()
+ set(SDL_POWER OFF CACHE BOOL "" FORCE)
+ set(SDL_FILESYSTEM OFF CACHE BOOL "" FORCE)
+ set(SDL_LOCALE ON CACHE BOOL "" FORCE)

@@ -57,8 +57,9 @@ struct LookAxes {
   double y = 0;
 };
 
-// Initial estimate from UE3 PlayerInput, MouseSensitivity 60 at 70 degrees FOV; recalibrate with gow2_gyro_test_yaw_deg.
-constexpr double kCountsPerRadian = 220.0;
+// Measured with gow2_gyro_test_yaw_deg: 40 yaw units (65536 a turn) per count at hip fire, linear, so
+// 65536 / (2 pi) / 40 makes sensitivity 1 turn the camera as far as the device turned.
+constexpr double kCountsPerRadian = 260.8;
 
 inline LookAxes AnglesToLookAxes(GyroAngles a, double sensitivity, bool invert_x, bool invert_y) {
   LookAxes out{-a.up * kCountsPerRadian * sensitivity, a.right * kCountsPerRadian * sensitivity};
