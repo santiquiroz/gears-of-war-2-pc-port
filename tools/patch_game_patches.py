@@ -123,23 +123,23 @@ SITES = [
     (0x8252D644, 0x8252D1B8, "fmuls f1,f30,f0",
      ["ctx.f1.f64 = double(float(ctx.f30.f64 * ctx.f0.f64));"],
      "ctx.f1.f64 = double(float(ctx.f30.f64 * ctx.f0.f64)); "
-     "if (Gow2GamePatch(7)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 3)));", 7),
+     "if (Gow2GamePatch(7) || Gow2GamePatch(10)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 3)));", 7),
     (0x8252D750, 0x8252D1B8, "fmuls f1,f30,f0",
      ["ctx.f1.f64 = double(float(ctx.f30.f64 * ctx.f0.f64));"],
      "ctx.f1.f64 = double(float(ctx.f30.f64 * ctx.f0.f64)); "
-     "if (Gow2GamePatch(7)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 4)));", 7),
+     "if (Gow2GamePatch(7) || Gow2GamePatch(10)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 4)));", 7),
     (0x822D4A60, 0x822D4A20, "fmuls f31,f13,f0",
      ["ctx.f31.f64 = double(float(ctx.f13.f64 * ctx.f0.f64));"],
      "ctx.f31.f64 = double(float(ctx.f13.f64 * ctx.f0.f64)); "
-     "if (Gow2GamePatch(7)) ctx.f31.f64 = double(float(Gow2WidescreenHalfFov(ctx.f31.f64, 5)));", 7),
+     "if (Gow2GamePatch(7) || Gow2GamePatch(10)) ctx.f31.f64 = double(float(Gow2WidescreenHalfFov(ctx.f31.f64, 5)));", 7),
     (0x8254127C, 0x825411A8, "fmuls f1,f13,f0",
      ["ctx.f1.f64 = double(float(ctx.f13.f64 * ctx.f0.f64));"],
      "ctx.f1.f64 = double(float(ctx.f13.f64 * ctx.f0.f64)); "
-     "if (Gow2GamePatch(7)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 6)));", 7),
+     "if (Gow2GamePatch(7) || Gow2GamePatch(10)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 6)));", 7),
     (0x8254130C, 0x825411A8, "fmuls f1,f13,f0",
      ["ctx.f1.f64 = double(float(ctx.f13.f64 * ctx.f0.f64));"],
      "ctx.f1.f64 = double(float(ctx.f13.f64 * ctx.f0.f64)); "
-     "if (Gow2GamePatch(7)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 7)));", 7),
+     "if (Gow2GamePatch(7) || Gow2GamePatch(10)) ctx.f1.f64 = double(float(Gow2WidescreenHalfFov(ctx.f1.f64, 7)));", 7),
     (0x82806E64, 0x82806A80, "blt cr6,0x82806b40",
      ["if (ctx.cr6.lt) goto loc_82806B40;"],
      "if (ctx.cr6.lt || Gow2GamePatch(7)) goto loc_82806B40;", 7),

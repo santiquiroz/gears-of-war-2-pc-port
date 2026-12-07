@@ -6,9 +6,13 @@
 // at each patched instruction, so every patch is a live cvar. Patched
 // lines in the generated code carry the marker "GOW2 GAMEPATCH <id>".
 
+#include <cstdint>
+
 #include <rex/cvar.h>
 
 #include "gow2_widescreen.h"
+
+REXCVAR_DECLARE(int32_t, gow2_fov);
 
 REXCVAR_DEFINE_BOOL(gow2_black_shading_fix, true, "GameFixes",
                     "Black Shading Fix: effectively turns off MSAA (GUseTilingMode=FALSE), "
@@ -47,6 +51,7 @@ extern "C" int Gow2GamePatch(int id) {
     case 7: return rex::glue::WidescreenBackBufferWidth();  // 0 = the game's own 16:9
     case 8: return rex::glue::WidescreenBackBufferHeight();
     case 9: return rex::glue::WidescreenAspectHeight();
+    case 10: return REXCVAR_GET(gow2_fov) != 100;  // live field-of-view setting
     default: return 0;
   }
 }

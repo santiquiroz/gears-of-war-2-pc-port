@@ -131,4 +131,13 @@ inline double WidenHalfFov(double half_fov, int width) {
   return std::atan(std::tan(half_fov) * (double(width) / double(kOriginalWidth)));
 }
 
+// The gameplay field of view setting (gow2_fov, percent of the original): scales the half angle in
+// tangent space, so aiming keeps its zoom ratio. 100 (or <= 0) keeps the original; the result is
+// clamped to at most 1.5 rad to keep the tangent finite.
+inline double ScaleHalfFov(double half_fov, int percent) {
+  if (percent == 100 || percent <= 0) return half_fov;
+  const double scaled = std::atan(std::tan(half_fov) * (double(percent) / 100.0));
+  return scaled > 1.5 ? 1.5 : scaled;
+}
+
 }  // namespace rex::glue::widescreen

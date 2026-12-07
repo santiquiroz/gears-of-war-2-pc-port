@@ -51,6 +51,11 @@ REXCVAR_DEFINE_BOOL(gow2_ui_widen, true, "Display",
                     "With widescreen on, stretch the full-width UI images (title and pause bars, backdrops), which the "
                     "game authors 1280 pixels wide, to the whole picture.");
 
+REXCVAR_DEFINE_INT32(gow2_fov, 100, "Display",
+                     "Gameplay camera field of view in percent of the original (tangent scale; aiming keeps "
+                     "its zoom ratio; cinematics keep their framing). Takes effect at once.")
+    .range(70, 130);
+
 namespace rex::glue {
 namespace {
 
@@ -318,8 +323,12 @@ int WidescreenMaxShadowResolution() {
 
 double WidescreenHalfFov(double half_fov, int site) {
   const int w = WidescreenBackBufferWidth();
-  if (w <= 0) return half_fov;
-  const double widened = widescreen::WidenHalfFov(half_fov, w);
+  const double widened = w > 0 ? widescreen::WidenHalfFov(half_fov, w) : half_fov;
+  // Sites 1 and 2 are the cutscene cameras: they keep the (possibly widened) framing. The rest also
+  // apply the live gow2_fov setting, read on every call so it takes effect at once.
+  const double scaled = (site == 1 || site == 2)
+                            ? widened
+                            : widescreen::ScaleHalfFov(widened, REXCVAR_GET(gow2_fov));
   if (site >= 0 && site < 8) {
     g_site_calls[site].fetch_add(1, std::memory_order_relaxed);
     g_site_last[site].store(float(half_fov * 360.0 / 3.14159265358979), std::memory_order_relaxed);
@@ -327,8 +336,8 @@ double WidescreenHalfFov(double half_fov, int site) {
   static std::atomic<int> logged[8];
   if (site >= 0 && site < 8 && logged[site].fetch_add(1) < 3)
     REXLOG_INFO("WIDESCREEN site {} half fov {:.4f} rad ({:.1f} deg) -> {:.4f} rad ({:.1f} deg)", site, half_fov,
-                half_fov * 360.0 / 3.14159265358979, widened, widened * 360.0 / 3.14159265358979);
-  return widened;
+                half_fov * 360.0 / 3.14159265358979, scaled, scaled * 360.0 / 3.14159265358979);
+  return scaled;
 }
 
 uint32_t FindGuestObject(const uint8_t* base, const char* class_name, bool scene_only) {

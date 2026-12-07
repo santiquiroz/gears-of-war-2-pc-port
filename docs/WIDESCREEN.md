@@ -29,6 +29,8 @@ The game was built for 16:9 at 1280x720 (704 lines with the AO upscaling fix). T
    at `0x8252D750` (site 4). The patch widens the half angle as `atan(tan(half) * W / 1280)`, which keeps the
    vertical angle of the 16:9 game (Hor+). Other sites (cutscene cameras at `0x82634F44`, `0x82634CC8`) use the
    same function. Sites 3, 5, 6, 7 are patched too but never fired in the scenes tested; they are harmless.
+   Sites 3-7 also run when `gow2_fov` is not 100, even at 16:9, applying the field-of-view setting
+   (sites 1-2, the cutscene cameras, keep their framing).
 3. **Presenter.** `PrepareWidescreen` (called from `OnPreSetup`) sets `video_mode_width/height` to the new
    buffer size unless you set them yourself, so the window shows the frame at the right aspect.
 

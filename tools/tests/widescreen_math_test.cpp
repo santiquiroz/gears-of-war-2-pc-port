@@ -55,6 +55,15 @@ int main() {
   Expect(WidenHalfFov(half_fov, 1280) == half_fov, "Vert+ keeps the 16:9 horizontal FOV");
   Expect(WidenHalfFov(half_fov, 1680) == std::atan(std::tan(half_fov) * (1680.0 / 1280.0)),
          "21:9 keeps its existing horizontal FOV widening");
+  Expect(ScaleHalfFov(0.6, 100) == 0.6, "100 % keeps the original half FOV");
+  Expect(ScaleHalfFov(0.6, 0) == 0.6, "0 % keeps the original half FOV");
+  Expect(ScaleHalfFov(0.6, -20) == 0.6, "a negative percent keeps the original half FOV");
+  Expect(ScaleHalfFov(0.6, 120) > 0.6, "120 % widens the half FOV");
+  Expect(ScaleHalfFov(0.6, 80) < 0.6, "80 % narrows the half FOV");
+  Expect(std::fabs(std::tan(ScaleHalfFov(0.6, 120)) / std::tan(ScaleHalfFov(0.3, 120)) -
+                   std::tan(0.6) / std::tan(0.3)) < 1e-9,
+         "tangent scaling keeps the aim zoom ratio");
+  Expect(ScaleHalfFov(1.4, 130) <= 1.5, "the scaled half FOV never goes above 1.5 rad");
   std::printf("widescreen_math_test: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
