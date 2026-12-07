@@ -59,6 +59,14 @@ vsync = true
 gow2_unlock_fps = false
 # Frame rate limit while the frame rate is unlocked (0 = no limit). Takes effect at once.
 # gow2_fps_cap = 0
+# When the limit cannot be held, step it down to the next even rate and try the higher one again
+# later (on by default on Android). Takes effect at once.
+# gow2_fps_cap_adaptive = false
+# Neural filter (Direct3D 12 with the temporal upscaler; the PC Options rows appear once
+# acu_nr_bridge.dll is installed in gow2_nr_dir, empty = %LOCALAPPDATA%\GearsOfWar2PC\nr).
+# gow2_nr = false
+# gow2_nr_intensity = 1.0
+# gow2_nr_small = false
 
 # ---------- Audio ----------
 # Master volume in percent (0-100). Takes effect at once.
@@ -93,6 +101,9 @@ texture_cache_memory_limit_hard = 2048
 # Draw a really wider picture instead of 16:9 with bars: auto (the default: on when this PC's main display is
 # wider than 16:9), off, or an aspect such as "21:9". Up to 1680 pixels wide; the shadow map gets smaller to fit. Needs a restart. See docs/WIDESCREEN.md.
 # gow2_widescreen = "auto"
+# Gameplay camera field of view in percent of the original (70-130, 100 = original; aiming keeps its
+# zoom and cinematics keep their framing). Takes effect at once.
+# gow2_fov = 100
 # With widescreen on, the menus keep the size they have at 16:9 (the game's UI projection is put back; set false to
 # see the old, smaller menus).
 # gow2_ui_projection_fix = true
@@ -111,6 +122,15 @@ mnk_mode = true
 # gow2_native_keys = true
 mnk_mouse = true
 mnk_sensitivity = 1.0
+# Gyro aiming: "off", "aim" (only while holding the left trigger) or "always". Uses the
+# controller's gyroscope (DualSense, DualShock 4, Switch Pro and others) or, on Android, the phone.
+# gow2_gyro = "off"
+# Gyro aiming sensitivity multiplier (0.1-5.0). Takes effect at once.
+# gow2_gyro_sensitivity = 1.0
+# gow2_gyro_invert_x = false
+# gow2_gyro_invert_y = false
+# Gyro aiming dead zone in degrees per second: slower turns are ignored.
+# gow2_gyro_deadzone = 1.0
 
 # Menu button prompts: "auto" shows the keyboard keys while no controller is connected and
 # switches live when one is plugged in or removed (Windows; Android decides at launch),

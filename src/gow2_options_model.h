@@ -23,7 +23,7 @@ class Values {
 
 struct Context {
   uint8_t platform = kWindows;
-  bool touch = false, fidelityfx = false, dlss = false, native_mouse = false;
+  bool touch = false, fidelityfx = false, dlss = false, native_mouse = false, neural_filter = false;
   bool advanced = false;
   bool game_running = true;  // false in the launcher, before the runtime exists
   Lang lang = Lang::kEn;

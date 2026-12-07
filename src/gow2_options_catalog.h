@@ -48,6 +48,7 @@ enum class Need : uint8_t {
   kNoDlss,
   kNativeMouse,     // the native mouse-look hooks are installed
   kNoNativeMouse,   // the mouse drives the right stick
+  kNeuralFilter,    // acu_nr_bridge.dll found in gow2_nr_dir
   kGameRunning,     // the runtime exists (hidden in the launcher, which opens before it)
 };
 

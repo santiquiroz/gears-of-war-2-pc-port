@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <system_error>
 #include <utility>
 
 #include <rex/cvar.h>
@@ -14,6 +15,7 @@
 #include <rex/runtime.h>
 
 #include "gow2_mouse_aim.h"
+#include "gow2_nr_bridge_path.h"
 #include "gow2_graphics_quality.h"
 #include "gow2_options_actions.h"
 #include "gow2_options_values_text.h"
@@ -309,6 +311,15 @@ bool HasDlss() {
   return rex::cvar::GetFlagInfo("gow2_dlss_runtime") != nullptr;
 }
 
+#ifdef _WIN32
+bool HasNeuralFilter() {
+  const bool registered = rex::cvar::GetFlagInfo("gow2_nr_dir") != nullptr;
+  const std::string dir = registered ? rex::cvar::Query<std::string>("gow2_nr_dir") : std::string{};
+  std::error_code ec;
+  return std::filesystem::exists(NeuralFilterBridgePath(dir, Environment("LOCALAPPDATA")), ec) && !ec;
+}
+#endif
+
 std::string SpanishChoiceLabel(std::string_view label) {
   static constexpr std::pair<std::string_view, std::string_view> prefixes[] = {
       {"Main display", "Pantalla principal"},
@@ -487,6 +498,9 @@ void BuildContext(bool touch_controls, OwnedContext* out) {
   out->ctx.fidelityfx = HasFidelityFx();
   out->ctx.dlss = HasDlss();
   out->ctx.native_mouse = rex::glue::NativeMouseAimInstalled();
+#ifdef _WIN32
+  out->ctx.neural_filter = HasNeuralFilter();
+#endif
   out->ctx.advanced = CurrentValue("gow2_menu_advanced") == "true";
   out->ctx.game_running = rex::Runtime::instance() != nullptr;
   out->ctx.lang = MenuLang();

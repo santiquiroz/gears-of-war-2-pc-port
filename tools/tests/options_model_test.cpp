@@ -169,12 +169,13 @@ void TestVisibility() {
   context.advanced = true;
   Expect(IsVisible(row, values, context), "advanced context exposes row");
   row.advanced = false;
-  const std::vector<Need> needs = {Need::kTouch, Need::kFidelityFx, Need::kDlss, Need::kNativeMouse};
+  const std::vector<Need> needs = {Need::kTouch, Need::kFidelityFx, Need::kDlss,
+                                   Need::kNativeMouse, Need::kNeuralFilter};
   for (const auto need : needs) {
     row.need = need;
     Expect(!IsVisible(row, values, context), "missing capability hides row");
   }
-  context.touch = context.fidelityfx = context.dlss = context.native_mouse = true;
+  context.touch = context.fidelityfx = context.dlss = context.native_mouse = context.neural_filter = true;
   for (const auto need : needs) {
     row.need = need;
     Expect(IsVisible(row, values, context), "present capability exposes row");

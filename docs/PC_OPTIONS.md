@@ -114,6 +114,8 @@ Platforms: `PC` = Windows and Linux, `Windows` = Windows only, `Android`, `all` 
 | VSync | `vsync` | on, off | now | all |
 | Unlock frame rate | `gow2_unlock_fps` | on, off | now | all |
 | Frame rate limit | `gow2_fps_cap` | off, VRR, 30 ... 240 | now | all |
+| Adaptive frame rate limit | `gow2_fps_cap_adaptive` | on, off | now | all |
+| Field of view | `gow2_fov` | 70 ... 130 (%) | now | all |
 | Frame counter | `gow2_show_fps` | off, on (game fps and frame time; top-left, top-center on Android) | now | all |
 | Keep 16:9 shape | `present_letterbox` | on (black bars), off (fill: crop up to 10 % top and bottom, stretch the rest) | now | Android |
 | Display refresh hint | `present_android_frame_rate` | phone default, 30 ... 120 | restart | Android |
@@ -126,6 +128,9 @@ Platforms: `PC` = Windows and Linux, `Windows` = Windows only, `Android`, `all` 
 | Internal resolution | `resolution_scale` | 720p, 1440p, 4K | restart | all |
 | Upscaler | `gow2_temporal` + `gow2_upscaler` | off, FSR 3.1, FSR 4 (DLSS on DLSS builds) | now | Windows |
 | Upscaling | info | internal -> screen ratio | now | Windows |
+| Neural filter (experimental) | `gow2_nr` | on, off (shown only when `acu_nr_bridge.dll` is installed) | now | Windows |
+| Neural filter strength | `gow2_nr_intensity` | 0.5 ... 2.0 (x; shown only when `acu_nr_bridge.dll` is installed, with the filter on) | now | Windows |
+| Lighter neural network | `gow2_nr_small` | on, off (shown only when `acu_nr_bridge.dll` is installed, with the filter on) | now | Windows |
 | Final image filter | `present_effect` | bilinear, FSR 1, CAS (SGSR on Android; Vulkan list on Linux, as on Android) | restart | all |
 | FSR 1 softening | `present_fsr_sharpness_reduction` | 0 ... 2 | now | all |
 | CAS sharpness | `present_cas_additional_sharpness` | 0 ... 1 | now | all |
@@ -208,6 +213,10 @@ inventory, every preset value, scope of verification, and the bundle size rule.
 | Keyboard and mouse | `mnk_mode` | on, off | now | all |
 | Native mouse aim | `gow2_mouse_aim` | on, off | restart | all |
 | Mouse sensitivity | `gow2_mouse_scale` or `mnk_sensitivity` | 0.05x ... 10x | now | all |
+| Gyro aiming | `gow2_gyro` | off, while aiming, always | now | all |
+| Gyro sensitivity | `gow2_gyro_sensitivity` | 0.1x ... 5x | now | all |
+| Invert gyro horizontal | `gow2_gyro_invert_x` | on, off | now | all |
+| Invert gyro vertical | `gow2_gyro_invert_y` | on, off | now | all |
 | Invert mouse Y | `gow2_mouse_invert_y` | on, off | now | all |
 | Aim assist with the mouse | `gow2_mouse_aim_assist` | on, off | now | all |
 | Button prompts | `gow2_prompts` | automatic (last device used), keyboard, controller (Xbox buttons), playstation (Windows) | restart | all |

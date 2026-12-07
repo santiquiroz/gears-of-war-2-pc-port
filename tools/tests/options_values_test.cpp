@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026 Santiago Quiroz Upegui and the gow2-recomp contributors
 // Host-side checks for the SDK-free PC Options text conversions.
+#include "gow2_nr_bridge_path.h"
 #include "gow2_options_values_text.h"
 #include "gow2_preloading_options.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -162,6 +164,17 @@ void TestHostErrorPorts() {
          "upnp_off falls back to the default ports");
 }
 
+void TestNrBridgePath() {
+  namespace fs = std::filesystem;
+  using rex::glue::options::NeuralFilterBridgePath;
+  Expect(NeuralFilterBridgePath("custom", "ignored") == fs::path("custom") / "acu_nr_bridge.dll",
+         "configured dir wins over the default location");
+  Expect(NeuralFilterBridgePath("", "") == fs::path{}, "no dirs give an empty bridge path");
+  Expect(NeuralFilterBridgePath("", "base") ==
+             fs::path("base") / "GearsOfWar2PC" / "nr" / "acu_nr_bridge.dll",
+         "empty configured dir falls back to the nr folder");
+}
+
 void TestHostOkTexts() {
   rex::glue::options_actions::HostResult start;
   start.mode = "Start";
@@ -207,6 +220,7 @@ int main() {
   TestFloatText();
   TestUpscaleRatio();
   TestLeaseTime();
+  TestNrBridgePath();
   TestHostErrorTexts();
   TestHostErrorPorts();
   TestHostOkTexts();
