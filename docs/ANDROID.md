@@ -145,6 +145,11 @@ copy of the generated code.
    has no fragment shader interlock, so the host render-target path is used.
 6. **Drivers.** Turnip (Mesa) on the Adreno 830 is early ("sysmem-only, gmem causes GPU hangs");
    the stock Qualcomm driver has known bugs with fragment-less pipelines and fences.
+   Update 2026-12-07 (0.4.13, chapter 2, GPU held at 222 MHz by heat): StevenMXZ Turnip
+   v27.0.0-R3 (v40) took 6.7-6.9 Mcycles per frame against 7.9-8.3 for the stock driver and held
+   30 fps in 3/3 runs; Banners A8xx 20261207 drew a dark image and lost the device in 2/3 runs
+   (`tu_knl_kgsl.cc: submit failed: Resource deadlock would occur`). Not the 2x reported for
+   Winlator: that gain comes from BCn decoding, which the stock driver already does in hardware here.
 
 ## Plan
 
