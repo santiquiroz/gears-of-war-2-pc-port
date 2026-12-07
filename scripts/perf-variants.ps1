@@ -7,6 +7,7 @@ param(
     [int]$WarmSec = 25,
     [int]$MeasureSec = 60,
     [string[]]$Only = @(),
+    [ValidateSet('throughput', 'pacing')][string]$Set = 'throughput',
     [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
@@ -187,17 +188,28 @@ function Write-Results {
     }
     Set-Content -Path (Join-Path $out 'summary.md') -Value $md -Encoding UTF8
 }
-$common = "--fullscreen=true --resolution_scale=2 --gow2_temporal=true --gow2_upscaler=fsr4 --gow2_nr_dir=`"$nrDir`" --gow2_nr_priority=high --gow2_nr_intensity=1 --present_hdr=false --vsync=false --gow2_fps_cap=0 --gow2_frame_log=true --gow2_update_check=false --gow2_update_auto_install=false --gow2_skip_intro_movies=true --gow2_show_fps=false"
+$common = "--fullscreen=true --resolution_scale=2 --gow2_temporal=true --gow2_upscaler=fsr4 --gow2_nr_dir=`"$nrDir`" --gow2_nr_priority=high --gow2_nr_intensity=1 --present_hdr=false --gow2_frame_log=true --gow2_update_check=false --gow2_update_auto_install=false --gow2_skip_intro_movies=true --gow2_show_fps=false"
 $variants = [ordered]@{
-    'a-native-nr-off' = '--gow2_render_scale=100 --gow2_frame_generation=off --gow2_nr=false'
-    'b-native-ht-r3' = '--gow2_render_scale=100 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=3'
-    'c-native-small-r3' = '--gow2_render_scale=100 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
-    'd-75-small-r3' = '--gow2_render_scale=75 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
-    'e-75-small-r3-fg' = '--gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
-    'f-75-small-r4-fg' = '--gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=4'
-    'g-75-ht-r4-fg' = '--gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=4'
-    'h-75-nr-off-fg' = '--gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=false'
+    'a-native-nr-off' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=100 --gow2_frame_generation=off --gow2_nr=false'
+    'b-native-ht-r3' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=100 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=3'
+    'c-native-small-r3' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=100 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
+    'd-75-small-r3' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=75 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
+    'e-75-small-r3-fg' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
+    'f-75-small-r4-fg' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=4'
+    'g-75-ht-r4-fg' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=4'
+    'h-75-nr-off-fg' = '--vsync=false --gow2_fps_cap=0 --gow2_render_scale=75 --gow2_frame_generation=fsr3 --gow2_nr=false'
 }
+$pacing = [ordered]@{
+    'p1-vsync-nr-off' = '--vsync=true --gow2_fps_cap=0 --gow2_frame_generation=off --gow2_nr=false'
+    'p2-vsync-ht-r3' = '--vsync=true --gow2_fps_cap=0 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=3'
+    'p3-vsync-small-r3' = '--vsync=true --gow2_fps_cap=0 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
+    'p4-cap60-small-r3' = '--vsync=false --gow2_fps_cap=60 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
+    'p5-cap60-small-r0' = '--vsync=false --gow2_fps_cap=60 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=0'
+    'p6-vsync-small-r3-fg' = '--vsync=true --gow2_fps_cap=0 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=true --gow2_nr_reuse=3'
+    'p7-vsync-ht-r3-fg' = '--vsync=true --gow2_fps_cap=0 --gow2_frame_generation=fsr3 --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=3'
+    'p8-cap60-ht-r3' = '--vsync=false --gow2_fps_cap=60 --gow2_frame_generation=off --gow2_nr=true --gow2_nr_small=false --gow2_nr_reuse=3'
+}
+if ($Set -eq 'pacing') { $variants = $pacing }
 $names = @($variants.Keys | Where-Object { $Only.Count -eq 0 -or $Only -contains $_ })
 $wasOllama = [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$env:LOCALAPPDATA\Programs\Ollama", 'OrdinalIgnoreCase') })
 try {
