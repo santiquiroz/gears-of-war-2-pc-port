@@ -1,0 +1,981 @@
+diff --git a/include/rex/graphics/d3d12/command_processor.h b/include/rex/graphics/d3d12/command_processor.h
+index 9982472..f8501f3 100644
+--- a/include/rex/graphics/d3d12/command_processor.h
++++ b/include/rex/graphics/d3d12/command_processor.h
+@@ -78,6 +78,10 @@ class D3D12CommandProcessor : public CommandProcessor {
+     current_graphics_root_signature_ = nullptr;
+     current_graphics_root_up_to_date_ = 0;
+   }
++  bool SplitCommandListForQueueWork(ID3D12GraphicsCommandList* list,
++                                    void (*queue_work)(ID3D12CommandQueue* queue, void* user),
++                                    void* user);
++  bool IsOcclusionQueryActive() const { return active_occlusion_query_.valid; }
+   uint64_t GetCurrentSubmission() const { return submission_current_; }
+   uint64_t GetCompletedSubmission() const { return submission_completed_; }
+ 
+@@ -673,6 +677,7 @@ class D3D12CommandProcessor : public CommandProcessor {
+   static constexpr uint32_t kMaxOcclusionQueries = 8192;
+   Microsoft::WRL::ComPtr<ID3D12QueryHeap> occlusion_query_heap_;
+   Microsoft::WRL::ComPtr<ID3D12Resource> occlusion_query_readback_;
++  ID3D12CommandAllocator* executing_command_allocator_ = nullptr;
+   uint64_t* occlusion_query_readback_mapping_ = nullptr;
+   uint32_t occlusion_query_cursor_ = 0;
+   bool occlusion_query_resources_available_ = false;
+diff --git a/include/rex/graphics/d3d12/gow2_nr.h b/include/rex/graphics/d3d12/gow2_nr.h
+new file mode 100644
+index 0000000..d993f24
+--- /dev/null
++++ b/include/rex/graphics/d3d12/gow2_nr.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include <cstdint>
++#include <rex/graphics/d3d12/gow2_nr_params.h>
++struct ID3D12Resource;
++struct ID3D12GraphicsCommandList;
++namespace rex::graphics::d3d12 { class D3D12CommandProcessor; }
++namespace rex::graphics::d3d12::gow2 {
++struct NrTargets { ID3D12Resource* color = nullptr; ID3D12Resource* depth = nullptr; ID3D12Resource* motion = nullptr; };
++bool NrPrepare(D3D12CommandProcessor& cp, uint32_t render_w, uint32_t render_h, float jitter_x, float jitter_y, bool reset, NrTargets* targets, AcuNrFrame* frame);
++bool NrRun(D3D12CommandProcessor& cp, ID3D12GraphicsCommandList* list, const AcuNrFrame& frame);
++const char* NrStatus();
++void NrShutdown();
++}
+diff --git a/include/rex/graphics/d3d12/gow2_nr_bridge_abi.h b/include/rex/graphics/d3d12/gow2_nr_bridge_abi.h
+new file mode 100644
+index 0000000..0a49155
+--- /dev/null
++++ b/include/rex/graphics/d3d12/gow2_nr_bridge_abi.h
+@@ -0,0 +1,93 @@
++/* Copied verbatim from github.com/santiquiroz/acu-modding (MIT), plugins/ACUUpscale/nr_bridge/acu_nr_bridge.h:
++   the C ABI of acu_nr_bridge.dll, which the port loads from the player's own folder and never ships. */
++#pragma once
++/* acu_nr_bridge.dll: the DLSS-NR network of DLSSNR-RDNA3 (linux tree, RDNA3, Vulkan) run on a game's D3D12 queue.
++   Built with MinGW g++ (tools/nr/build_nr_bridge.py), loaded by ACUUpscale (MSVC) with LoadLibrary: only C types and
++   COM pointers cross this boundary. All functions are called from one thread (the game's render thread). */
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct ID3D12CommandQueue;
++struct ID3D12Resource;
++
++#ifdef ACU_NR_BUILD
++#define ACU_NR_API __declspec(dllexport)
++#else
++#define ACU_NR_API
++#endif
++
++enum
++{
++    ACU_NR_BUILDING = 0, /* the worker thread is creating the Vulkan device and compiling the network */
++    ACU_NR_READY = 1,    /* acu_nr_run records the network */
++    ACU_NR_FAILED = -1   /* acu_nr_status says why; acu_nr_run never runs */
++};
++
++typedef struct AcuNr AcuNr;
++
++typedef struct AcuNrConfig
++{
++    uint32_t size;          /* sizeof(AcuNrConfig) */
++    const wchar_t* root;    /* folder that holds dlssnr-amd/ (dlssnr.bin, shaders/, shaders/temporal/) */
++    const wchar_t* logPath; /* appended to; null: no log */
++    uint32_t width, height; /* render size; the three textures are this size */
++    /* The caller's render-size textures, R8G8B8A8_UNORM / R32_FLOAT / R16G16_FLOAT, any resource flags, in state
++       COMMON between uses on the queue, alive until acu_nr_destroy. The bridge AddRefs them and Releases them in
++       destroy. No NT handles cross the ABI. */
++    struct ID3D12Resource* colour; /* DXGI_FORMAT_R8G8B8A8_UNORM: rewritten in place (copied back after the network) */
++    struct ID3D12Resource* depth;  /* DXGI_FORMAT_R32_FLOAT device depth: read */
++    struct ID3D12Resource* motion; /* DXGI_FORMAT_R16G16_FLOAT, render pixels from current to previous position: read */
++    int32_t reuseEvery; /* 0 or 1: a network job starts as soon as the previous one finishes; N >= 2: at most
++       every Nth frame. Frames between apply the newest finished edit, moved by motion. */
++    uint32_t networkWidth, networkHeight; /* 0, 0: the bridge picks (see pick_network_size) */
++    int32_t network; /* 0 the original (ht) network, 1 the small one (dlssnr-amd/dlssnr-small.bin; missing: original) */
++    /* Global priority of the bridge's Vulkan queues. 0: the bridge's default (high), -1: the driver's default, 1 low,
++       2 medium, 3 high, 4 realtime. With the game's frame rate capped the driver's default left the network 40-50x
++       slower; high keeps it fast there but takes GPU time from a game that already saturates the GPU. The
++       NRVK_QUEUE_PRIORITY environment variable overrides it. Absent (older callers' smaller struct): 0. */
++    int32_t queuePriority;
++} AcuNrConfig;
++
++typedef struct AcuNrFrame
++{
++    uint32_t size;               /* sizeof(AcuNrFrame) */
++    float motionScaleX;          /* motion texel units -> normalized uv: 1/width for render pixels */
++    float motionScaleY;          /* 1/height for render pixels */
++    int32_t depthInverted;       /* reversed Z: nearest is the largest value */
++    int32_t reset;               /* camera cut: no history this frame */
++    float intensity;             /* 0..2, 1 = the network's own strength */
++    float jitterX;
++    float jitterY; /* render pixels this frame's scene was jittered by: content moved +x right, +y down */
++    float reject; /* history rejection tolerance: 0 off, 1 default, larger keeps more of the edit where content changed */
++    float temporal; /* edit accumulator history weight: 0 off (previous behaviour), up to 0.9 */
++} AcuNrFrame;
++
++/* Returns at once; null only when the arguments are unusable. The device, the textures' import and the network are
++   built on a worker thread: poll acu_nr_state. `queue` and the three textures are AddRef'd and held; the bridge
++   creates its own shared fence on the queue's device and signals / waits it on that queue only. */
++ACU_NR_API AcuNr* acu_nr_create(struct ID3D12CommandQueue* queue, const AcuNrConfig* config);
++ACU_NR_API int acu_nr_state(AcuNr* nr);
++/* One line for the menu: building (seconds so far), ready (average GPU ms of the network, reuse), or the error. The
++   pointer stays valid until the next call into the bridge with this AcuNr. */
++ACU_NR_API const char* acu_nr_status(AcuNr* nr);
++/* While READY: queue->Signal(ready); the network is submitted on the bridge's Vulkan queue waiting for `ready` and
++   signalling `done`; queue->Wait(done). Work the caller executes on `queue` before this call is what the network
++   reads; work after it sees the network's result in the colour texture. Returns 1 when the network was submitted,
++   0 when nothing was put on the queue (not ready, failed, or this call failed and the state is now FAILED). */
++ACU_NR_API int acu_nr_run(AcuNr* nr, const AcuNrFrame* frame);
++/* Never blocks on a build in progress (the worker frees everything when it finishes); otherwise waits for the
++   bridge's GPU work and frees it. Null is ignored. */
++ACU_NR_API void acu_nr_destroy(AcuNr* nr);
++
++typedef AcuNr* (*AcuNrCreateFn)(struct ID3D12CommandQueue*, const AcuNrConfig*);
++typedef int (*AcuNrStateFn)(AcuNr*);
++typedef const char* (*AcuNrStatusFn)(AcuNr*);
++typedef int (*AcuNrRunFn)(AcuNr*, const AcuNrFrame*);
++typedef void (*AcuNrDestroyFn)(AcuNr*);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/include/rex/graphics/d3d12/gow2_nr_params.h b/include/rex/graphics/d3d12/gow2_nr_params.h
+new file mode 100644
+index 0000000..6823f97
+--- /dev/null
++++ b/include/rex/graphics/d3d12/gow2_nr_params.h
+@@ -0,0 +1,127 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cctype>
++#include <cstdint>
++#include <string>
++
++#include <rex/graphics/d3d12/gow2_nr_bridge_abi.h>
++
++namespace rex::graphics::d3d12::gow2::nr {
++
++struct Settings {
++  int reuse = 3;
++  float intensity = 1.0f;
++  float jitter = 1.0f;
++  float reject = 1.0f;
++  float temporal = 0.67f;
++  bool small_network = false;
++  int32_t queue_priority = 3;
++};
++
++namespace detail {
++
++inline float ClampedFloat(float value, float low, float high, float fallback) {
++  if (std::isnan(value)) {
++    return fallback;
++  }
++  return std::clamp(value, low, high);
++}
++
++inline bool HasTrailingSeparator(const std::wstring& path) {
++  return !path.empty() && (path.back() == L'\\' || path.back() == L'/');
++}
++
++}
++
++inline Settings Clamped(Settings s) {
++  if (s.reuse <= 1) {
++    s.reuse = 0;
++  } else if (s.reuse > 8) {
++    s.reuse = 8;
++  }
++  s.intensity = detail::ClampedFloat(s.intensity, 0.0f, 2.0f, 1.0f);
++  s.jitter = detail::ClampedFloat(s.jitter, -2.0f, 2.0f, 1.0f);
++  s.reject = detail::ClampedFloat(s.reject, 0.0f, 4.0f, 1.0f);
++  s.temporal = detail::ClampedFloat(s.temporal, 0.0f, 0.9f, 0.67f);
++  return s;
++}
++
++inline int32_t QueuePriorityFromName(std::string name) {
++  for (char& ch : name) {
++    ch = char(std::tolower(static_cast<unsigned char>(ch)));
++  }
++  if (name == "default") return -1;
++  if (name == "low") return 1;
++  if (name == "medium") return 2;
++  if (name == "high") return 3;
++  if (name == "realtime") return 4;
++  return 0;
++}
++
++inline AcuNrFrame BuildFrame(const Settings& s,
++                             uint32_t render_w,
++                             uint32_t render_h,
++                             float jitter_x,
++                             float jitter_y,
++                             bool reset) {
++  const Settings settings = Clamped(s);
++  AcuNrFrame frame{};
++  frame.size = sizeof(AcuNrFrame);
++  frame.motionScaleX = 1.0f / render_w;
++  frame.motionScaleY = 1.0f / render_h;
++  frame.depthInverted = 1;
++  frame.reset = reset ? 1 : 0;
++  frame.intensity = settings.intensity;
++  frame.jitterX = jitter_x * settings.jitter;
++  frame.jitterY = jitter_y * settings.jitter;
++  frame.reject = settings.reject;
++  frame.temporal = settings.temporal;
++  return frame;
++}
++
++struct BridgeKey {
++  uint32_t w = 0;
++  uint32_t h = 0;
++  int reuse = 0;
++  bool small_network = false;
++  int32_t queue_priority = 0;
++};
++
++inline bool operator==(const BridgeKey& a, const BridgeKey& b) {
++  return a.w == b.w && a.h == b.h && a.reuse == b.reuse &&
++         a.small_network == b.small_network && a.queue_priority == b.queue_priority;
++}
++
++inline BridgeKey KeyFor(const Settings& s, uint32_t w, uint32_t h) {
++  const Settings settings = Clamped(s);
++  return BridgeKey{w, h, settings.reuse, s.small_network, s.queue_priority};
++}
++
++inline bool NeedsRecreate(const BridgeKey& current, const BridgeKey& wanted) {
++  if (current.w == 0 || current.h == 0) {
++    return true;
++  }
++  return current != wanted;
++}
++
++inline bool ShouldRun(bool enabled,
++                      int bridge_state,
++                      bool occlusion_query_active) {
++  return enabled && !occlusion_query_active && bridge_state == ACU_NR_READY;
++}
++
++inline std::wstring JoinPath(std::wstring dir, const wchar_t* leaf) {
++  if (dir.empty()) return std::wstring{};
++  while (detail::HasTrailingSeparator(dir)) dir.pop_back();
++  return dir + L"\\" + leaf;
++}
++
++inline std::wstring BridgeDllPath(const std::wstring& dir) { return JoinPath(dir, L"acu_nr_bridge.dll"); }
++
++inline std::wstring DefaultDir(const std::wstring& local_app_data) {
++  return JoinPath(local_app_data, L"GearsOfWar2PC\\nr");
++}
++
++}
+diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
+index 3466a36..e90a71e 100644
+--- a/src/graphics/CMakeLists.txt
++++ b/src/graphics/CMakeLists.txt
+@@ -86,6 +86,7 @@ if(REXGLUE_USE_D3D12)
+         d3d12/gow2_temporal.cpp
+         d3d12/gow2_dlss.cpp
+         d3d12/gow2_upscale.cpp
++        d3d12/gow2_nr.cpp
+         d3d12/gow2_fsr.cpp
+         d3d12/gow2_framegen.cpp
+     )
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index 6a0dcb8..510aa67 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -3533,6 +3533,26 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+   return true;
+ }
+ 
++bool D3D12CommandProcessor::SplitCommandListForQueueWork(
++    ID3D12GraphicsCommandList* list,
++    void (*queue_work)(ID3D12CommandQueue* queue, void* user),
++    void* user) {
++  if (!executing_command_allocator_ || list != command_list_) return false;
++  if (FAILED(list->Close())) {
++    REXGPU_ERROR("D3D12CommandProcessor: failed to close command list for queue work");
++    return false;
++  }
++  ID3D12CommandList* command_lists[] = {list};
++  ID3D12CommandQueue* direct_queue = GetD3D12Provider().GetDirectQueue();
++  direct_queue->ExecuteCommandLists(1, command_lists);
++  if (queue_work) queue_work(direct_queue, user);
++  if (FAILED(list->Reset(executing_command_allocator_, nullptr))) {
++    REXGPU_ERROR("D3D12CommandProcessor: failed to reset command list after queue work");
++  }
++  // The list comes back with nothing bound; the replay re-binds descriptor heaps after the callback.
++  return true;
++}
++
+ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+   const ui::d3d12::D3D12Provider& provider = GetD3D12Provider();
+ 
+@@ -3595,7 +3615,9 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+         command_allocator_writable_first_->command_allocator;
+     command_allocator->Reset();
+     command_list_->Reset(command_allocator, nullptr);
++    executing_command_allocator_ = command_allocator;
+     deferred_command_list_.Execute(command_list_, command_list_1_);
++    executing_command_allocator_ = nullptr;
+     command_list_->Close();
+     ID3D12CommandList* execute_command_lists[] = {command_list_};
+     direct_queue->ExecuteCommandLists(1, execute_command_lists);
+diff --git a/src/graphics/d3d12/gow2_nr.cpp b/src/graphics/d3d12/gow2_nr.cpp
+new file mode 100644
+index 0000000..fbe1d38
+--- /dev/null
++++ b/src/graphics/d3d12/gow2_nr.cpp
+@@ -0,0 +1,259 @@
++#include <rex/graphics/d3d12/gow2_nr.h>
++
++#include <wrl/client.h>
++#include <algorithm>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <utility>
++#include <vector>
++#include <windows.h>
++#include <d3d12.h>
++
++#include <rex/cvar.h>
++#include <rex/graphics/d3d12/command_processor.h>
++#include <rex/logging.h>
++
++REXCVAR_DEFINE_BOOL(gow2_nr, false, "gfx",
++                    "Neural filter before the temporal upscaler (D3D12; needs acu_nr_bridge.dll and dlssnr-amd\\ in gow2_nr_dir, never shipped with the port)");
++REXCVAR_DEFINE_STRING(gow2_nr_dir, "", "gfx",
++                      "Folder with acu_nr_bridge.dll and dlssnr-amd\\ (empty: %LOCALAPPDATA%\\GearsOfWar2PC\\nr)");
++REXCVAR_DEFINE_INT32(gow2_nr_reuse, 3, "gfx",
++                     "Run the network at most every Nth frame (0-1: as soon as the previous job ends, max 8)");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_intensity, 1.0, "gfx", "Filter strength 0-2");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_jitter, 1.0, "gfx", "Multiplier on the frame jitter given to the filter (-2..2)");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_reject, 1.0, "gfx", "History rejection tolerance 0-4 (0 off)");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_temporal, 0.67, "gfx", "Temporal stability of the filter's edit 0-0.9 (0 off)");
++REXCVAR_DEFINE_BOOL(gow2_nr_small, false, "gfx",
++                    "Use the small distilled network (dlssnr-amd\\dlssnr-small.bin)");
++REXCVAR_DEFINE_STRING(gow2_nr_priority, "high", "gfx",
++                      "Queue priority of the filter's GPU work: high (default; keeps it fast with the frame rate capped), medium, low, realtime, default (the driver's)");
++
++namespace rex::graphics::d3d12::gow2 {
++
++namespace {
++
++using Microsoft::WRL::ComPtr;
++
++struct State {
++  HMODULE module = nullptr;
++  bool load_failed = false;
++  bool dir_resolved = false;
++  AcuNrCreateFn create = nullptr;
++  AcuNrStateFn state_fn = nullptr;
++  AcuNrStatusFn status_fn = nullptr;
++  AcuNrRunFn run = nullptr;
++  AcuNrDestroyFn destroy = nullptr;
++  AcuNr* bridge = nullptr;
++  ComPtr<ID3D12Resource> color, depth, motion;
++  nr::BridgeKey key;
++  std::wstring dir, log_path;
++  std::string status;
++  bool ran_last = false;
++  int logged_state = 2;
++  uint64_t last_use_submission = 0;
++  std::vector<std::pair<uint64_t, ComPtr<ID3D12Resource>>> graveyard;
++};
++State g;
++
++nr::Settings ReadSettings() {
++  nr::Settings s;
++  s.reuse = REXCVAR_GET(gow2_nr_reuse);
++  s.intensity = float(REXCVAR_GET(gow2_nr_intensity));
++  s.jitter = float(REXCVAR_GET(gow2_nr_jitter));
++  s.reject = float(REXCVAR_GET(gow2_nr_reject));
++  s.temporal = float(REXCVAR_GET(gow2_nr_temporal));
++  s.small_network = REXCVAR_GET(gow2_nr_small);
++  s.queue_priority = nr::QueuePriorityFromName(REXCVAR_GET(gow2_nr_priority));
++  return s;
++}
++
++std::wstring WideFromUtf8(const std::string& text) {
++  if (text.empty()) return {};
++  int chars = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
++  if (chars <= 0) return {};
++  std::wstring out(size_t(chars), L'\0');
++  out.resize(MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out.data(), chars));
++  if (!out.empty() && out.back() == L'\0') out.pop_back();
++  return out;
++}
++
++std::wstring ResolveDir() {
++  const std::string& configured = REXCVAR_GET(gow2_nr_dir);
++  if (!configured.empty()) return WideFromUtf8(configured);
++  const wchar_t* env = _wgetenv(L"LOCALAPPDATA");
++  return nr::DefaultDir(env ? env : L"");
++}
++
++std::string Utf8FromWide(const std::wstring& text) {
++  if (text.empty()) return {};
++  int chars = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
++  if (chars <= 0) return {};
++  std::string out(size_t(chars), '\0');
++  out.resize(WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), chars, nullptr, nullptr));
++  if (!out.empty() && out.back() == '\0') out.pop_back();
++  return out;
++}
++
++bool LoadBridge() {
++  if (g.load_failed) return false;
++  g.module = LoadLibraryExW(nr::BridgeDllPath(g.dir).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
++  if (!g.module) {
++    g.load_failed = true;
++    g.status = "NR: acu_nr_bridge.dll not found (" + Utf8FromWide(g.dir) + ")";
++    REXGPU_WARN("GOW2 NR: acu_nr_bridge.dll not found in {}", Utf8FromWide(g.dir));
++    return false;
++  }
++  g.create = reinterpret_cast<AcuNrCreateFn>(GetProcAddress(g.module, "acu_nr_create"));
++  g.state_fn = reinterpret_cast<AcuNrStateFn>(GetProcAddress(g.module, "acu_nr_state"));
++  g.status_fn = reinterpret_cast<AcuNrStatusFn>(GetProcAddress(g.module, "acu_nr_status"));
++  g.run = reinterpret_cast<AcuNrRunFn>(GetProcAddress(g.module, "acu_nr_run"));
++  g.destroy = reinterpret_cast<AcuNrDestroyFn>(GetProcAddress(g.module, "acu_nr_destroy"));
++  if (!g.create || !g.state_fn || !g.status_fn || !g.run || !g.destroy) {
++    g.load_failed = true;
++    g.status = "NR: acu_nr_bridge.dll not found (" + Utf8FromWide(g.dir) + ")";
++    REXGPU_WARN("GOW2 NR: acu_nr_bridge.dll exports missing in {}", Utf8FromWide(g.dir));
++    return false;
++  }
++  return true;
++}
++
++ComPtr<ID3D12Resource> MakeTarget(ID3D12Device* device, uint32_t w, uint32_t h, DXGI_FORMAT format) {
++  D3D12_HEAP_PROPERTIES heap = {};
++  heap.Type = D3D12_HEAP_TYPE_DEFAULT;
++  D3D12_RESOURCE_DESC desc = {};
++  desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++  desc.Width = w;
++  desc.Height = h;
++  desc.DepthOrArraySize = 1;
++  desc.MipLevels = 1;
++  desc.Format = format;
++  desc.SampleDesc.Count = 1;
++  desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++  ComPtr<ID3D12Resource> resource;
++  if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
++                                             D3D12_RESOURCE_STATE_COMMON, nullptr,
++                                             IID_PPV_ARGS(&resource))))
++    return nullptr;
++  return resource;
++}
++
++void DestroyBridge() {
++  if (g.bridge) g.destroy(g.bridge);
++  g.bridge = nullptr;
++  if (g.color) g.graveyard.emplace_back(g.last_use_submission, std::move(g.color));
++  if (g.depth) g.graveyard.emplace_back(g.last_use_submission, std::move(g.depth));
++  if (g.motion) g.graveyard.emplace_back(g.last_use_submission, std::move(g.motion));
++  g.color.Reset();
++  g.depth.Reset();
++  g.motion.Reset();
++  g.key = {};
++}
++
++void RetireGraveyard(uint64_t completed) {
++  std::erase_if(g.graveyard, [completed](const auto& entry) { return entry.first <= completed; });
++}
++
++void CreateBridge(D3D12CommandProcessor& cp, const nr::Settings& settings, uint32_t w, uint32_t h) {
++  DestroyBridge();
++  g.key = nr::KeyFor(settings, w, h);
++  ID3D12Device* device = cp.GetD3D12Provider().GetDevice();
++  g.color = MakeTarget(device, w, h, DXGI_FORMAT_R8G8B8A8_UNORM);
++  g.depth = MakeTarget(device, w, h, DXGI_FORMAT_R32_FLOAT);
++  g.motion = MakeTarget(device, w, h, DXGI_FORMAT_R16G16_FLOAT);
++  if (!g.color || !g.depth || !g.motion) {
++    g.status = "NR: target creation failed";
++    return;
++  }
++  const nr::Settings clamped = nr::Clamped(settings);
++  AcuNrConfig config{};
++  config.size = sizeof(config);
++  config.root = g.dir.c_str();
++  config.logPath = g.log_path.c_str();
++  config.width = w;
++  config.height = h;
++  config.colour = g.color.Get();
++  config.depth = g.depth.Get();
++  config.motion = g.motion.Get();
++  config.reuseEvery = clamped.reuse;
++  config.networkWidth = 0;
++  config.networkHeight = 0;
++  config.network = settings.small_network ? 1 : 0;
++  config.queuePriority = settings.queue_priority;
++  g.bridge = g.create(cp.GetD3D12Provider().GetDirectQueue(), &config);
++  if (!g.bridge) g.status = "NR: create failed";
++}
++
++void UpdateStatus() {
++  if (g.bridge) g.status = std::string("NR: ") + g.status_fn(g.bridge);
++}
++
++void LogStateChange(int state) {
++  if (state != g.logged_state) {
++    g.logged_state = state;
++    REXGPU_INFO("GOW2 NR: {}", g.status);
++  }
++}
++
++}  // namespace
++
++bool NrPrepare(D3D12CommandProcessor& cp, uint32_t render_w, uint32_t render_h,
++               float jitter_x, float jitter_y, bool reset, NrTargets* targets, AcuNrFrame* frame) {
++  const nr::Settings settings = ReadSettings();
++  const bool enabled = REXCVAR_GET(gow2_nr);
++  RetireGraveyard(cp.GetCompletedSubmission());
++  if (!enabled) {
++    g.status.clear();
++    g.ran_last = false;
++    return false;
++  }
++  if (!g.dir_resolved) {
++    g.dir = ResolveDir();
++    g.log_path = nr::JoinPath(g.dir, L"acu_nr_bridge.log");
++    g.dir_resolved = true;
++  }
++  if (!g.module && !g.load_failed && !LoadBridge()) return false;
++  if (g.load_failed) return false;
++  if (nr::NeedsRecreate(g.key, nr::KeyFor(settings, render_w, render_h)))
++    CreateBridge(cp, settings, render_w, render_h);
++  const int state = g.bridge ? g.state_fn(g.bridge) : ACU_NR_FAILED;
++  UpdateStatus();
++  LogStateChange(state);
++  const bool run = nr::ShouldRun(enabled, state, cp.IsOcclusionQueryActive());
++  const bool fresh = reset || !g.ran_last;
++  g.ran_last = run;
++  // The bridge's history is from an older frame when the previous upscaled frame skipped the filter.
++  if (!run) return false;
++  if (!targets || !frame) return false;
++  targets->color = g.color.Get();
++  targets->depth = g.depth.Get();
++  targets->motion = g.motion.Get();
++  *frame = nr::BuildFrame(settings, render_w, render_h, jitter_x, jitter_y, fresh);
++  g.last_use_submission = cp.GetCurrentSubmission();
++  return true;
++}
++
++bool NrRun(D3D12CommandProcessor& cp, ID3D12GraphicsCommandList* list, const AcuNrFrame& frame) {
++  if (!g.bridge) return false;
++  struct RunContext {
++    AcuNrRunFn run;
++    AcuNr* bridge;
++    const AcuNrFrame* frame;
++    bool ran = false;
++  } context{g.run, g.bridge, &frame};
++  auto queue_work = [](ID3D12CommandQueue*, void* user) {
++    auto* context = static_cast<RunContext*>(user);
++    context->ran = context->run(context->bridge, context->frame) != 0;
++  };
++  if (!cp.SplitCommandListForQueueWork(list, queue_work, &context)) return false;
++  return context.ran;
++}
++
++const char* NrStatus() { return g.status.c_str(); }
++
++void NrShutdown() {
++  DestroyBridge();
++  g.graveyard.clear();
++}
++
++}  // namespace rex::graphics::d3d12::gow2
+diff --git a/src/graphics/d3d12/gow2_upscale.cpp b/src/graphics/d3d12/gow2_upscale.cpp
+index 8c620ab..07c7085 100644
+--- a/src/graphics/d3d12/gow2_upscale.cpp
++++ b/src/graphics/d3d12/gow2_upscale.cpp
+@@ -17,6 +17,7 @@
+ #include <rex/graphics/d3d12/gow2_camera_cut.h>
+ #include <rex/graphics/d3d12/gow2_dlss.h>
+ #include <rex/graphics/d3d12/gow2_fsr.h>
++#include <rex/graphics/d3d12/gow2_nr.h>
+ #include <rex/graphics/d3d12/gow2_framegen.h>
+ #include <rex/graphics/d3d12/gow2_temporal.h>
+ #include <rex/graphics/d3d12/texture_cache.h>
+@@ -94,6 +95,32 @@ void main(uint3 id : SV_DispatchThreadID) {
+ }
+ )";
+ 
++const char kNrInputHlsl[] = R"(
++cbuffer C : register(b0) {
++  row_major float4x4 m0; row_major float4x4 m1; float3 t0; float p0;
++  uint2 size; uint mode; uint p1;
++};
++Texture2D<float4> src : register(t0);
++#if KIND == 0
++RWTexture2D<unorm float4> dst : register(u0);
++#elif KIND == 1
++RWTexture2D<float> dst : register(u0);
++#else
++RWTexture2D<float2> dst : register(u0);
++#endif
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID) {
++  if (id.x >= size.x || id.y >= size.y) return;
++#if KIND == 0
++  dst[id.xy] = saturate(src[id.xy]);
++#elif KIND == 1
++  dst[id.xy] = src[id.xy].r;
++#else
++  dst[id.xy] = src[id.xy].rg;
++#endif
++}
++)";
++
+ struct Job {
+   ComPtr<ID3D12Resource> color, depth;
+   DXGI_FORMAT color_format = DXGI_FORMAT_UNKNOWN;  // typed view format of color
+@@ -108,6 +135,11 @@ struct Job {
+   int fsr_major = 3;
+   float cam_near = 10.0f, cam_far = 8000.0f, fov_y = 0.9f;
+   D3D12_GPU_DESCRIPTOR_HANDLE table_mv, table_wb;
++  bool nr = false;
++  NrTargets nr_targets;
++  AcuNrFrame nr_frame{};
++  D3D12_GPU_DESCRIPTOR_HANDLE table_nr[3] = {};
++  D3D12CommandProcessor* cp = nullptr;
+   ID3D12Resource* mv = nullptr;   // owned by g_mv
+   ID3D12Resource* out = nullptr;     // owned by g.out
+   ID3D12Resource* final_ = nullptr;  // owned by g.final_: what the presenter shows
+@@ -125,6 +157,7 @@ struct Gpu {
+   UINT inc = 0;
+   bool keep_alpha = false;
+   ComPtr<ID3D12Resource> mv, out, final_;
++  ComPtr<ID3D12PipelineState> pso_nr[3];
+   uint32_t mv_w = 0, mv_h = 0, out_w = 0, out_h = 0;
+   ComPtr<ID3D12Resource> color_typed;
+   uint32_t color_typed_w = 0, color_typed_h = 0;
+@@ -142,7 +175,7 @@ struct Gpu {
+ };
+ Gpu g;
+ constexpr uint32_t kSlices = 8;
+-constexpr uint32_t kPerSlice = 4;
++constexpr uint32_t kPerSlice = 10;
+ 
+ typedef HRESULT(WINAPI* PFN_Compile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*,
+                                      LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+@@ -224,6 +257,14 @@ bool InitGpu(D3D12CommandProcessor& cp) {
+   (void)defs;
+   g.pso_wb = MakePso(dev, g.rs.Get(), kWritebackHlsl, "gow2_writeback", nullptr);  // alpha = 1: a fresh image
+   if (!g.pso_mv || !g.pso_wb) return false;
++  for (int kind = 0; kind < 3; ++kind) {
++    char kind_value[2] = {char('0' + kind), '\0'};
++    D3D_SHADER_MACRO defs[] = {{"KIND", kind_value}, {nullptr, nullptr}};
++    char name[32];
++    std::snprintf(name, sizeof name, "gow2_nr_input_%d", kind);
++    g.pso_nr[kind] = MakePso(dev, g.rs.Get(), kNrInputHlsl, name, defs);
++    if (!g.pso_nr[kind]) REXGPU_WARN("GOW2 NR: input conversion PSO {} failed", kind);
++  }
+ 
+   D3D12_DESCRIPTOR_HEAP_DESC hd = {};
+   hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+@@ -360,6 +401,33 @@ bool Invert4x4(const double m[16], double out[16]) {
+   return true;
+ }
+ 
++void FillNrTarget(ID3D12GraphicsCommandList* list, const Job& j, int kind,
++                  ID3D12Resource* target) {
++  Barrier(list, target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++  list->SetPipelineState(g.pso_nr[kind].Get());
++  uint32_t consts[40] = {};
++  consts[36] = j.rw;
++  consts[37] = j.rh;
++  list->SetComputeRoot32BitConstants(0, 40, consts, 0);
++  list->SetComputeRootDescriptorTable(1, j.table_nr[kind]);
++  list->Dispatch((j.rw + 7) / 8, (j.rh + 7) / 8, 1);
++  Barrier(list, target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
++}
++
++bool RecordNr(ID3D12GraphicsCommandList* list, const Job& j) {
++  FillNrTarget(list, j, 0, j.nr_targets.color);
++  FillNrTarget(list, j, 1, j.nr_targets.depth);
++  FillNrTarget(list, j, 2, j.nr_targets.motion);
++  if (!NrRun(*j.cp, list, j.nr_frame)) return false;
++  ID3D12DescriptorHeap* heaps[1] = {g.heap.Get()};
++  list->SetDescriptorHeaps(1, heaps);
++  list->SetComputeRootSignature(g.rs.Get());
++  const D3D12_RESOURCE_STATES kSrv =
++      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++  Barrier(list, j.nr_targets.color, D3D12_RESOURCE_STATE_COMMON, kSrv);
++  return true;
++}
++
+ // Job backend: 0 = DLSS, 1 = FSR.
+ void MarkBackendFailed(int job_backend) {
+   if (job_backend == 0)
+@@ -395,17 +463,24 @@ void RunJob(ID3D12GraphicsCommandList* list, void* user) {
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+ 
+   bool have_out = false;
++  bool nr_used = false;
+   if (j.debug != 1 && j.debug != 2) {
+     // 2. The temporal upscaler (DLSS or FSR).
+     ID3D12Resource* color = j.color.Get();
++    DXGI_FORMAT color_format = j.color_format;
+     if (j.color_typed) {
+       CopyFrameRegion(list, color, j.color_typed, j.rw, j.rh);
+       color = j.color_typed;
+     }
++    nr_used = j.nr && RecordNr(list, j);
++    if (nr_used) {
++      color = j.nr_targets.color;
++      color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    }
+     if (j.backend == 1) {
+       FsrEval e;
+       e.color = color;
+-      e.color_format = j.color_format;
++      e.color_format = color_format;
+       e.depth = j.depth.Get();
+       e.motion = j.mv;
+       e.output = j.out;
+@@ -439,6 +514,9 @@ void RunJob(ID3D12GraphicsCommandList* list, void* user) {
+       e.quality = j.quality;
+       have_out = DlssEvaluate(list, e);
+     }
++    if (nr_used) {
++      Barrier(list, j.nr_targets.color, kSrv, D3D12_RESOURCE_STATE_COMMON);
++    }
+     if (!have_out) MarkBackendFailed(j.backend);
+   }
+   // The upscaler (NGX / FidelityFX) rebinds its own heaps and root signature.
+@@ -796,6 +874,10 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+     if (!job->reset) LogCameraCut(st.ended_frame, td, turn);
+     job->reset = true;
+   }
++  job->cp = &cp;
++  job->nr = job->debug == 0 && g.pso_nr[0] && g.pso_nr[1] && g.pso_nr[2] &&
++             NrPrepare(cp, rw, rh, job->jx, job->jy, job->reset, &job->nr_targets,
++                       &job->nr_frame);
+ 
+   // Descriptors (this job's slice of the ring).
+   uint32_t slice = (g.slice++) % kSlices;
+@@ -825,13 +907,25 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+   uav(job->mv, DXGI_FORMAT_R16G16_FLOAT, 1);
+   srv(job->out, DXGI_FORMAT_R16G16B16A16_FLOAT, 2);
+   uav(job->final_, DXGI_FORMAT_R10G10B10A2_UNORM, 3);
++  if (job->nr) {
++    srv(job->color_typed ? job->color_typed : job->color.Get(), job->color_format, 4);
++    uav(job->nr_targets.color, DXGI_FORMAT_R8G8B8A8_UNORM, 5);
++    srv(job->depth.Get(), DXGI_FORMAT_R32_FLOAT, 6);
++    uav(job->nr_targets.depth, DXGI_FORMAT_R32_FLOAT, 7);
++    srv(job->mv, DXGI_FORMAT_R16G16_FLOAT, 8);
++    uav(job->nr_targets.motion, DXGI_FORMAT_R16G16_FLOAT, 9);
++  }
+   job->table_mv = gpu;
+   job->table_wb = gpu;
+   job->table_wb.ptr += 2ull * g.inc;
++  for (int k = 0; k < 3; ++k) {
++    job->table_nr[k] = gpu;
++    job->table_nr[k].ptr += uint64_t(4 + 2 * k) * g.inc;
++  }
+ 
+   {
+     static const char* kNames[] = {"Performance", "Balanced", "Quality", "Ultra Performance", "Ultra Quality", "Native"};
+-    char buf[160];
++    char buf[320];
+     if (job->backend == 0) {
+       std::snprintf(buf, sizeof buf, "DLSS %s: render %ux%u, output %ux%u", mode == 5 ? "DLAA" : kNames[mode], rw, rh,
+                     ow, oh);
+@@ -840,6 +934,10 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+                     kNames[mode], rw, rh, ow, oh,
+                     (backend_sel == 3 && job->fsr_major != 4) ? "  (FSR 4 unavailable)" : "");
+     }
++    if (NrStatus()[0]) {
++      std::size_t used = std::strlen(buf);
++      std::snprintf(buf + used, sizeof buf - used, "  |  %s", NrStatus());
++    }
+     SetUpscaleStatus(buf);
+   }
+   job->submission = cp.GetCurrentSubmission();
+diff --git a/src/graphics/d3d12/graphics_system.cpp b/src/graphics/d3d12/graphics_system.cpp
+index a1a9e28..0b9c19f 100644
+--- a/src/graphics/d3d12/graphics_system.cpp
++++ b/src/graphics/d3d12/graphics_system.cpp
+@@ -15,6 +15,7 @@
+ #include <rex/graphics/d3d12/graphics_system.h>
+ #include <rex/graphics/d3d12/gow2_framegen.h>
+ #include <rex/graphics/d3d12/gow2_fsr.h>
++#include <rex/graphics/d3d12/gow2_nr.h>
+ #include <rex/ui/d3d12/d3d12_presenter.h>
+ #include <rex/graphics/util/draw.h>
+ #include <rex/logging.h>
+@@ -56,6 +57,7 @@ void D3D12GraphicsSystem::Shutdown() {
+   GraphicsSystem::Shutdown();
+   gow2::GetFrameGeneration().Shutdown();
+   gow2::FsrShutdown();
++  gow2::NrShutdown();
+ }
+ 
+ void D3D12GraphicsSystem::CreateProvider(bool /*with_presentation*/) {
+diff --git a/tests/unit/CMakeLists.txt b/tests/unit/CMakeLists.txt
+index c57584c..54d4809 100644
+--- a/tests/unit/CMakeLists.txt
++++ b/tests/unit/CMakeLists.txt
+@@ -31,6 +31,7 @@ add_executable(unit_tests
+     graphics/render_area_test.cpp
+     graphics/camera_cut_test.cpp
+     graphics/vblank_interval_test.cpp
++    graphics/nr_params_test.cpp
+     ui/gpu_dump_options_test.cpp
+     ui/guest_output_liveness_test.cpp
+ )
+diff --git a/tests/unit/graphics/nr_params_test.cpp b/tests/unit/graphics/nr_params_test.cpp
+new file mode 100644
+index 0000000..7f9ef5a
+--- /dev/null
++++ b/tests/unit/graphics/nr_params_test.cpp
+@@ -0,0 +1,143 @@
++#include <catch2/catch_test_macros.hpp>
++#include <catch2/matchers/catch_matchers_floating_point.hpp>
++
++#include <limits>
++
++#include <rex/graphics/d3d12/gow2_nr_params.h>
++
++namespace nr = rex::graphics::d3d12::gow2::nr;
++
++TEST_CASE("Clamped applies reuse limits") {
++  nr::Settings settings;
++
++  settings.reuse = 1;
++  CHECK(nr::Clamped(settings).reuse == 0);
++  settings.reuse = 0;
++  CHECK(nr::Clamped(settings).reuse == 0);
++  settings.reuse = 2;
++  CHECK(nr::Clamped(settings).reuse == 2);
++  settings.reuse = 12;
++  CHECK(nr::Clamped(settings).reuse == 8);
++}
++
++TEST_CASE("Clamped applies float limits and NaN fallbacks") {
++  nr::Settings settings;
++
++  settings.intensity = 3.0f;
++  CHECK(nr::Clamped(settings).intensity == 2.0f);
++  settings.intensity = -1.0f;
++  CHECK(nr::Clamped(settings).intensity == 0.0f);
++
++  settings = nr::Settings{};
++  settings.jitter = -3.0f;
++  CHECK(nr::Clamped(settings).jitter == -2.0f);
++
++  settings = nr::Settings{};
++  settings.reject = 5.0f;
++  CHECK(nr::Clamped(settings).reject == 4.0f);
++
++  settings = nr::Settings{};
++  settings.temporal = 1.5f;
++  CHECK(nr::Clamped(settings).temporal == 0.9f);
++  settings.temporal = -0.2f;
++  CHECK(nr::Clamped(settings).temporal == 0.0f);
++  settings.temporal = std::numeric_limits<float>::quiet_NaN();
++  CHECK(nr::Clamped(settings).temporal == 0.67f);
++}
++
++TEST_CASE("QueuePriorityFromName maps the cvar names to the ABI codes") {
++  CHECK(nr::QueuePriorityFromName("high") == 3);
++  CHECK(nr::QueuePriorityFromName("HIGH") == 3);
++  CHECK(nr::QueuePriorityFromName("medium") == 2);
++  CHECK(nr::QueuePriorityFromName("low") == 1);
++  CHECK(nr::QueuePriorityFromName("realtime") == 4);
++  CHECK(nr::QueuePriorityFromName("default") == -1);
++  CHECK(nr::QueuePriorityFromName("") == 0);
++  CHECK(nr::QueuePriorityFromName("bogus") == 0);
++  CHECK(nr::Settings{}.queue_priority == 3);
++
++  nr::Settings settings;
++  settings.queue_priority = 1;
++  CHECK(nr::KeyFor(settings, 1280, 704).queue_priority ==
++        settings.queue_priority);
++}
++
++TEST_CASE("BuildFrame creates a clamped frame") {
++  nr::Settings settings;
++  settings.jitter = 2.0f;
++
++  const AcuNrFrame reset_frame =
++      nr::BuildFrame(settings, 1280, 704, 0.25f, -0.5f, true);
++  CHECK(reset_frame.size == sizeof(AcuNrFrame));
++  CHECK_THAT(reset_frame.motionScaleX,
++             Catch::Matchers::WithinAbs(1.0f / 1280.0f, 1e-7f));
++  CHECK_THAT(reset_frame.motionScaleY,
++             Catch::Matchers::WithinAbs(1.0f / 704.0f, 1e-7f));
++  CHECK(reset_frame.depthInverted == 1);
++  CHECK(reset_frame.reset == 1);
++  CHECK_THAT(reset_frame.jitterX,
++             Catch::Matchers::WithinAbs(0.5f, 1e-7f));
++  CHECK_THAT(reset_frame.jitterY,
++             Catch::Matchers::WithinAbs(-1.0f, 1e-7f));
++
++  const AcuNrFrame normal_frame =
++      nr::BuildFrame(settings, 1280, 704, 0.25f, -0.5f, false);
++  CHECK(normal_frame.reset == 0);
++
++  settings.temporal = 0.95f;
++  const AcuNrFrame temporal_frame =
++      nr::BuildFrame(settings, 1280, 704, 0.25f, -0.5f, false);
++  CHECK(temporal_frame.temporal == 0.9f);
++}
++
++TEST_CASE("Bridge keys detect recreation needs") {
++  nr::BridgeKey wanted = nr::KeyFor(nr::Settings{}, 1280, 704);
++  CHECK(nr::NeedsRecreate(nr::BridgeKey{}, wanted));
++  CHECK_FALSE(nr::NeedsRecreate(wanted, wanted));
++
++  nr::BridgeKey changed = wanted;
++  changed.w = 640;
++  CHECK(nr::NeedsRecreate(wanted, changed));
++  changed = wanted;
++  changed.h = 352;
++  CHECK(nr::NeedsRecreate(wanted, changed));
++  changed = wanted;
++  changed.reuse = 1;
++  CHECK(nr::NeedsRecreate(wanted, changed));
++  changed = wanted;
++  changed.small_network = !wanted.small_network;
++  CHECK(nr::NeedsRecreate(wanted, changed));
++  changed = wanted;
++  changed.queue_priority = wanted.queue_priority + 1;
++  CHECK(nr::NeedsRecreate(wanted, changed));
++
++  nr::Settings first;
++  first.intensity = 0.5f;
++  nr::Settings second;
++  second.intensity = 1.5f;
++  second.temporal = 0.2f;
++  CHECK(nr::KeyFor(first, 1280, 704) == nr::KeyFor(second, 1280, 704));
++
++  nr::Settings reuse_one;
++  reuse_one.reuse = 1;
++  CHECK(nr::KeyFor(reuse_one, 1280, 704).reuse == 0);
++}
++
++TEST_CASE("ShouldRun requires ready and active execution conditions") {
++  CHECK(nr::ShouldRun(true, ACU_NR_READY, false));
++  CHECK_FALSE(nr::ShouldRun(false, ACU_NR_READY, false));
++  CHECK_FALSE(nr::ShouldRun(true, ACU_NR_READY, true));
++  CHECK_FALSE(nr::ShouldRun(true, ACU_NR_BUILDING, false));
++  CHECK_FALSE(nr::ShouldRun(true, ACU_NR_FAILED, false));
++}
++
++TEST_CASE("Bridge paths append DLL and default directory separators") {
++  CHECK(nr::BridgeDllPath(L"C:\\x") == L"C:\\x\\acu_nr_bridge.dll");
++  CHECK(nr::BridgeDllPath(L"C:\\x\\") == L"C:\\x\\acu_nr_bridge.dll");
++  CHECK(nr::BridgeDllPath(L"C:\\x/") == L"C:\\x\\acu_nr_bridge.dll");
++  CHECK(nr::BridgeDllPath(L"").empty());
++
++  CHECK(nr::DefaultDir(L"C:\\L") ==
++        L"C:\\L\\GearsOfWar2PC\\nr");
++  CHECK(nr::DefaultDir(L"").empty());
++}

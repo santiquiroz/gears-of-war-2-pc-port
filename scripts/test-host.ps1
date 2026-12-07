@@ -228,6 +228,7 @@ function Test-SdkHeaderUnits([string]$outDir) {
         'tests\unit\graphics\native_surfaces_test.cpp',
         'tests\unit\graphics\camera_cut_test.cpp',
         'tests\unit\graphics\vblank_interval_test.cpp',
+        'tests\unit\graphics\nr_params_test.cpp',
         'tests\unit\ui\gpu_dump_options_test.cpp',
         'tests\unit\ui\guest_output_liveness_test.cpp'
     $ok = $true
