@@ -15,6 +15,7 @@
 //   native-keys  the keyboard's own engine bindings (cvar gow2_native_keys, src/gow2_native_keys.cpp)
 //   system-settings  the game's own [SystemSettings] values (Game quality cvars and gow2_system_settings)
 //   skip-intro-movies  no Epic / MGS logo videos at start (cvar gow2_skip_intro_movies)
+//   post-load-pause  seconds the loading screen stays after a level has loaded (cvar gow2_post_load_pause)
 #pragma once
 
 #include <filesystem>
@@ -43,6 +44,8 @@ struct CoalescedOptions {
   std::vector<std::pair<std::string, std::string>> system_settings;
   // Drops the Epic and MGS logo videos from [FullScreenMovie] StartupMovies (cvar gow2_skip_intro_movies).
   bool skip_intro_movies = false;
+  // [StreamByURL] PostLoadPause of Xe-GearEngine.ini, cvar gow2_post_load_pause; 4.0 = retail, left alone.
+  double post_load_pause = 4.0;
 };
 
 struct CoalescedResult {

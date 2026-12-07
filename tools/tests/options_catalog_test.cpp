@@ -241,7 +241,7 @@ void TestCounts() {
   Expect(CountTab(options::Tab::kMultiplayer) == 17, "multiplayer has 17 rows including friendly fire, Go to player 1 and its key and controller rows, and players 3+ dying ends the game");
   Expect(CountTab(options::Tab::kSaves) == 6, "saves has 6 rows including all chapters unlocked");
   Expect(CountTab(options::Tab::kAudio) == 3, "audio has 3 rows");
-  Expect(CountTab(options::Tab::kSystem) == 21, "system has 21 rows including update installation, skip intro videos, the skip hint, show options at start and F12 screenshots");
+  Expect(CountTab(options::Tab::kSystem) == 22, "system has 22 rows including update installation, skip intro videos, the loading screen hold, the skip hint, show options at start and F12 screenshots");
   Expect(CountPage(options::Page::kKeybinds) == 24, "keybinds page has 24 rows");
   Expect(CountPage(options::Page::kPadButtons) == 14, "controller buttons page has 14 rows");
   Expect(CountPage(options::Page::kHost) == 7, "host page has 7 rows");

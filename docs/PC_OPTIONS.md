@@ -299,6 +299,7 @@ are available on PC; the port controls are Windows-only. See below.
 | Subtitles and text | `user_language` | English, Latin American Spanish, French, German, Italian, Polish, Russian, Korean, Traditional Chinese | restart | all |
 | Voices | `gow2_voice_language` | same as subtitles, English, Latin American Spanish, French | restart | all |
 | Skip intro videos | `gow2_skip_intro_movies` | on, off | restart | all |
+| Loading screen hold | `gow2_post_load_pause` | 0-4 s, step 0.5 | restart | all |
 | Show how to skip cinematics | `gow2_skip_hint` | on, off | now | PC |
 | Show options at start | `gow2_launcher` | on, off | at start | Windows |
 | Show advanced options | `gow2_menu_advanced` | on, off | now | all |

@@ -1958,6 +1958,26 @@ void AddSystem(std::vector<Setting>& out) {
       .help_en = "Skips the Epic Games and Microsoft Game Studios logos at start. The game's own cinematics still play.",
       .help_es = "Salta los logos de Epic Games y Microsoft Game Studios al arrancar. Las cinemáticas del juego se siguen viendo."});
   out.push_back(Setting{
+      .id = "gow2_post_load_pause",
+      .tab = Tab::kSystem,
+      .kind = Kind::kNumber,
+      .apply = Apply::kRestart,
+      .platforms = kAllPlatforms,
+      .label_en = "Loading screen hold",
+      .label_es = "Espera tras la carga",
+      .help_en =
+          "Seconds the loading screen stays after a level has loaded. The original game waits 4, "
+          "the port 1; less gets you playing sooner, but textures may still sharpen for a moment.",
+      .help_es =
+          "Segundos que la pantalla de carga sigue después de cargar el nivel. El juego original "
+          "espera 4, el port 1; con menos juegas antes, pero las texturas pueden tardar un momento "
+          "en verse nítidas.",
+      .min = 0.0,
+      .max = 4.0,
+      .step = 0.5,
+      .decimals = 1,
+      .unit = "s"});
+  out.push_back(Setting{
       .id = "gow2_skip_hint",
       .tab = Tab::kSystem,
       .kind = Kind::kToggle,

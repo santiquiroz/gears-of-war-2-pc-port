@@ -163,6 +163,11 @@ REXCVAR_DEFINE_BOOL(gow2_skip_intro_movies, false, "UI",
                     "Skips the Epic Games and Microsoft Game Studios logo videos at start. Takes "
                     "effect on the next start.")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_DOUBLE(gow2_post_load_pause, 1.0, "UI",
+                      "Seconds the loading screen stays after a campaign level has loaded (the "
+                      "original game waits 4, the port 1). Takes effect on the next start.")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart)
+    .range(0.0, 4.0);
 
 namespace rex::glue {
 
@@ -474,6 +479,12 @@ void AddSkipIntroMovies(std::vector<Edit>* e) {
                   "", "", false, false});
 }
 
+// Shorter hold of the loading movie after a campaign level has loaded.
+void AddPostLoadPause(std::vector<Edit>* e, double seconds) {
+  e->push_back({Edit::kSet, "Xe-GearEngine.ini", "StreamByURL", "PostLoadPause",
+                PostLoadPauseIniValue(seconds)});
+}
+
 uint64_t Fnv(const std::string& s, uint64_t h = 1469598103934665603ull) {
   for (unsigned char c : s) {
     h ^= c;
@@ -600,6 +611,10 @@ CoalescedResult PrepareCoalescedOverrides(const std::filesystem::path& game_root
   if (options.skip_intro_movies) {
     AddSkipIntroMovies(&edits);
     groups += "skip-intro-movies ";
+  }
+  if (PostLoadPauseIniValue(options.post_load_pause) != "4.0") {
+    AddPostLoadPause(&edits, options.post_load_pause);
+    groups += "post-load-pause ";
   }
   AddPcSavingMessage(&edits);
   groups += "pc-saving-text ";
@@ -857,6 +872,7 @@ CoalescedOptions CoalescedOptionsFromCvars() {
       o.system_settings.emplace_back("MaxShadowResolution", std::to_string(shadow));
   }
   o.skip_intro_movies = REXCVAR_GET(gow2_skip_intro_movies);
+  o.post_load_pause = REXCVAR_GET(gow2_post_load_pause);
   // The live swap (gow2_prompt_swap.cpp) rewrites the strings in memory: leave the bundles alone.
   if (PromptsFollowController()) return o;
   const std::string mode = REXCVAR_GET(gow2_prompts);

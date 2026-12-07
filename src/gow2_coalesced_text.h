@@ -3,7 +3,9 @@
 // UTF-8 to UTF-16 conversion and the per-locale PC Options entry text.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <string>
 #include <string_view>
 
@@ -69,6 +71,18 @@ inline std::u16string Utf8ToUtf16(std::string_view s) {
     i += len;
   }
   return r;
+}
+
+// [StreamByURL] PostLoadPause of Xe-GearEngine.ini: the bundle copy must keep the retail length of
+// "4.0", so the value is clamped to 0-4, rounded to 0.5 and written with one decimal.
+inline std::string PostLoadPauseIniValue(double seconds) {
+  if (!(seconds == seconds)) seconds = 4.0;  // NaN means retail
+  if (seconds < 0.0) seconds = 0.0;
+  if (seconds > 4.0) seconds = 4.0;
+  const long n = std::lround(seconds * 2.0);
+  char buf[8] = {};
+  std::snprintf(buf, sizeof(buf), "%d.%d", int(n / 2), n % 2 ? 5 : 0);
+  return std::string(buf);
 }
 
 struct LocalizedPair {

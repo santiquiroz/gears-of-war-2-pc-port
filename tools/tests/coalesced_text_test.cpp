@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -248,7 +249,26 @@ void TestBundleSizeFallback() {
   }) && bytes == before, "even oversized retail rebuild is rejected without corrupting bytes");
 }
 
+void TestPostLoadPauseIniValue() {
+  using rex::glue::PostLoadPauseIniValue;
+  Expect(PostLoadPauseIniValue(0) == "0.0", "0 formats as 0.0");
+  Expect(PostLoadPauseIniValue(0.5) == "0.5", "0.5 formats as 0.5");
+  Expect(PostLoadPauseIniValue(1.2) == "1.0", "1.2 rounds to 1.0");
+  Expect(PostLoadPauseIniValue(1.3) == "1.5", "1.3 rounds to 1.5");
+  Expect(PostLoadPauseIniValue(4) == "4.0", "4 formats as 4.0");
+  Expect(PostLoadPauseIniValue(9) == "4.0", "9 clamps to 4.0");
+  Expect(PostLoadPauseIniValue(-1) == "0.0", "-1 clamps to 0.0");
+  Expect(PostLoadPauseIniValue(std::numeric_limits<double>::quiet_NaN()) == "4.0",
+         "NaN falls back to 4.0");
+  for (double v : {0.0, 0.24, 0.25, 0.26, 1.2, 1.3, 2.75, 3.9, 4.0, 9.0, -1.0}) {
+    const std::string text = PostLoadPauseIniValue(v);
+    Expect(text.size() == 3 && text[1] == '.' && (text[2] == '0' || text[2] == '5'),
+           "post-load-pause value keeps the retail 3-character shape");
+  }
+}
+
 int main() {
+  TestPostLoadPauseIniValue();
   TestGraphicsQuality();
   TestBundleSizeFallback();
   TestUtf8();
