@@ -509,6 +509,31 @@ void AddGraphicsUpscaling(std::vector<Setting>& out) {
       .visible_if_id = "gow2_nr",
       .visible_if_value = "true"});
   out.push_back(Setting{
+      .id = "gow2_nr_gpu",
+      .tab = Tab::kGraphics,
+      .kind = Kind::kChoice,
+      .apply = Apply::kNow,
+      .platforms = kWindows,
+      .need = Need::kNeuralFilter,
+      .label_en = "Neural filter GPU",
+      .label_es = "GPU del filtro neuronal",
+      .help_en =
+          "Runs the neural network on a second AMD graphics card (RDNA 3 or RDNA 4) while the game "
+          "renders on this one. The filter's input and result cross the PCIe bus on every job, and "
+          "the bridge must be built for that card's architecture. Use this when the game's GPU is "
+          "the bottleneck.",
+      .help_es =
+          "Ejecuta la red neuronal en una segunda tarjeta gráfica AMD (RDNA 3 o RDNA 4) mientras el "
+          "juego se dibuja en esta. La entrada y el resultado del filtro cruzan el bus PCIe en cada "
+          "trabajo, y el puente debe estar compilado para la arquitectura de esa tarjeta. Úsalo "
+          "cuando la GPU del juego sea el cuello de botella.",
+      .choices = {
+          C("game", "Game's GPU", "GPU del juego"),
+          C("other", "Second GPU", "Segunda GPU"),
+      },
+      .visible_if_id = "gow2_nr",
+      .visible_if_value = "true"});
+  out.push_back(Setting{
       .id = "gow2_nr_sweet_spot",
       .tab = Tab::kGraphics,
       .kind = Kind::kAction,
