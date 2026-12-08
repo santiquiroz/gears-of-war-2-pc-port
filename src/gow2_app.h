@@ -336,8 +336,11 @@ class Gow2App : public rex::ReXApp {
     SetIfUnset("gpu_native_surfaces", "true");
     SetIfUnset("gpu_native_resolves", "true");
     // A dropped EDRAM ownership transfer leaves a render target with stale or garbage data: black blocks on
-    // characters in cinematics (#78). Keeping them all measured no frame rate cost (ch05, 1440p FSR 4).
+    // characters in cinematics (#78). Keeping them all measured no frame rate cost on PC (ch05, 1440p FSR 4);
+    // phones keep the default until it is measured on a tiled GPU, where native is on by default.
+#if !defined(__ANDROID__)
     SetIfUnset("gpu_native_keep_transfers", "all");
+#endif
     REXLOG_INFO("gow2 native renderer on (gow2_native_renderer '{}'; set gow2_native_renderer = \"off\" in gow2.toml "
                 "to change)", rex::cvar::Query<std::string>("gow2_native_renderer"));
   }
