@@ -15,7 +15,7 @@ index 0a49155..75426c6 100644
  
  typedef struct AcuNrFrame
 diff --git a/include/rex/graphics/d3d12/gow2_nr_params.h b/include/rex/graphics/d3d12/gow2_nr_params.h
-index 611aee1..f30771b 100644
+index 611aee1..2a238ba 100644
 --- a/include/rex/graphics/d3d12/gow2_nr_params.h
 +++ b/include/rex/graphics/d3d12/gow2_nr_params.h
 @@ -7,6 +7,7 @@
@@ -34,7 +34,7 @@ index 611aee1..f30771b 100644
  };
  
  namespace detail {
-@@ -89,16 +91,68 @@ struct BridgeKey {
+@@ -89,16 +91,74 @@ struct BridgeKey {
    int reuse = 0;
    bool small_network = false;
    int32_t queue_priority = 0;
@@ -60,6 +60,7 @@ index 611aee1..f30771b 100644
 +  uint64_t dedicated_bytes = 0;
 +  uint64_t luid = 0;  // (uint64_t(uint32_t(HighPart)) << 32) | LowPart
 +  bool software = false;
++  bool integrated = false;
 +};
 +
 +inline char LowerChar(char ch) {
@@ -82,6 +83,17 @@ index 611aee1..f30771b 100644
 +  return Lowered(name).find(Lowered(part)) != std::string::npos;
 +}
 +
++// "other" never lands on an integrated GPU: it compiles the network for minutes and is slower than the game's
++// card. Naming it explicitly still picks it.
++inline uint64_t LargestDiscreteLuid(const std::vector<const AdapterInfo*>& candidates) {
++  const AdapterInfo* best = nullptr;
++  for (const AdapterInfo* candidate : candidates) {
++    if (candidate->integrated) continue;
++    if (!best || candidate->dedicated_bytes > best->dedicated_bytes) best = candidate;
++  }
++  return best ? best->luid : 0;
++}
++
 +inline uint64_t PickNetworkAdapter(const std::vector<AdapterInfo>& adapters, uint64_t game_luid,
 +                                   std::string_view gpu) {
 +  if (IsGameGpu(gpu)) return 0;
@@ -91,13 +103,7 @@ index 611aee1..f30771b 100644
 +    candidates.push_back(&adapter);
 +  }
 +  if (candidates.empty()) return 0;
-+  if (IsOtherGpu(gpu)) {
-+    const AdapterInfo* best = candidates[0];
-+    for (const AdapterInfo* candidate : candidates) {
-+      if (candidate->dedicated_bytes > best->dedicated_bytes) best = candidate;
-+    }
-+    return best->luid;
-+  }
++  if (IsOtherGpu(gpu)) return LargestDiscreteLuid(candidates);
 +  for (const AdapterInfo* candidate : candidates) {
 +    if (NameContains(candidate->name, gpu)) return candidate->luid;
 +  }
@@ -106,7 +112,7 @@ index 611aee1..f30771b 100644
  
  inline bool NeedsRecreate(const BridgeKey& current, const BridgeKey& wanted) {
 diff --git a/src/graphics/d3d12/gow2_nr.cpp b/src/graphics/d3d12/gow2_nr.cpp
-index 4a21826..f3484be 100644
+index 4a21826..e51e394 100644
 --- a/src/graphics/d3d12/gow2_nr.cpp
 +++ b/src/graphics/d3d12/gow2_nr.cpp
 @@ -4,6 +4,7 @@
@@ -151,7 +157,7 @@ index 4a21826..f3484be 100644
    return s;
  }
  
-@@ -142,6 +153,57 @@ ComPtr<ID3D12Resource> MakeTarget(ID3D12Device* device, uint32_t w, uint32_t h,
+@@ -142,6 +153,74 @@ ComPtr<ID3D12Resource> MakeTarget(ID3D12Device* device, uint32_t w, uint32_t h,
    return resource;
  }
  
@@ -171,6 +177,21 @@ index 4a21826..f3484be 100644
 +  return info;
 +}
 +
++// DXGI has no integrated flag; D3D12 reports a unified memory architecture for an integrated GPU.
++bool IsIntegratedAdapter(IDXGIAdapter1* adapter) {
++  const HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
++  const auto create =
++      d3d12 ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
++  if (!create) return false;
++  ComPtr<ID3D12Device> device;
++  if (FAILED(create(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) return false;
++  D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
++  if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture)))) {
++    return false;
++  }
++  return architecture.UMA != FALSE;
++}
++
 +std::vector<nr::AdapterInfo> ListDxgiAdapters() {
 +  std::vector<nr::AdapterInfo> adapters;
 +  ComPtr<IDXGIFactory1> factory;
@@ -181,7 +202,9 @@ index 4a21826..f3484be 100644
 +    if (!adapter) continue;
 +    DXGI_ADAPTER_DESC1 desc{};
 +    if (FAILED(adapter->GetDesc1(&desc))) continue;
-+    adapters.push_back(AdapterFromDesc(desc));
++    nr::AdapterInfo info = AdapterFromDesc(desc);
++    if (info.vendor == 0x1002 && !info.software) info.integrated = IsIntegratedAdapter(adapter.Get());
++    adapters.push_back(info);
 +  }
 +  return adapters;
 +}
@@ -209,11 +232,12 @@ index 4a21826..f3484be 100644
  void DestroyBridge() {
    if (g.bridge) g.destroy(g.bridge);
    g.bridge = nullptr;
-@@ -189,6 +251,14 @@ void CreateBridge(D3D12CommandProcessor& cp, const nr::Settings& settings, uint3
+@@ -189,6 +268,15 @@ void CreateBridge(D3D12CommandProcessor& cp, const nr::Settings& settings, uint3
    config.networkHeight = 0;
    config.network = settings.small_network ? 1 : 0;
    config.queuePriority = settings.queue_priority;
-+  const std::vector<nr::AdapterInfo> adapters = ListDxgiAdapters();
++  const std::vector<nr::AdapterInfo> adapters =
++      nr::IsGameGpu(settings.gpu) ? std::vector<nr::AdapterInfo>{} : ListDxgiAdapters();
 +  const uint64_t network_luid =
 +      nr::PickNetworkAdapter(adapters, GameAdapterLuid(device), settings.gpu);
 +  config.networkLuidLow = uint32_t(network_luid & 0xFFFFFFFFu);
@@ -225,7 +249,7 @@ index 4a21826..f3484be 100644
    g.next_check = NowSeconds() + nr::kCreateGraceSeconds;
    if (!g.bridge) g.status = "NR: create failed";
 diff --git a/tests/unit/graphics/nr_params_test.cpp b/tests/unit/graphics/nr_params_test.cpp
-index 6c4719b..26cf558 100644
+index 6c4719b..6c6ac3a 100644
 --- a/tests/unit/graphics/nr_params_test.cpp
 +++ b/tests/unit/graphics/nr_params_test.cpp
 @@ -110,6 +110,9 @@ TEST_CASE("Bridge keys detect recreation needs") {
@@ -251,7 +275,7 @@ index 6c4719b..26cf558 100644
    nr::Settings reuse_one;
    reuse_one.reuse = 1;
    CHECK(nr::KeyFor(reuse_one, 1280, 704).reuse == 0);
-@@ -244,6 +253,60 @@ TEST_CASE("Watchdog rebuilds instead of pausing long after a rebuild") {
+@@ -244,6 +253,70 @@ TEST_CASE("Watchdog rebuilds instead of pausing long after a rebuild") {
    CHECK(step.next.rebuilt_at == 135.0);
  }
  
@@ -287,6 +311,16 @@ index 6c4719b..26cf558 100644
 +  CHECK(nr::PickNetworkAdapter({}, game, "other") == 0);
 +  CHECK(nr::PickNetworkAdapter(
 +            {{"Game GPU RX 7800 XT", 0x1002, 16ULL << 30, game, false}}, game, "other") == 0);
++}
++
++TEST_CASE("PickNetworkAdapter other skips integrated GPUs") {
++  const uint64_t game = 0x1ULL;
++  const nr::AdapterInfo game_gpu{"Game GPU RX 7800 XT", 0x1002, 16ULL << 30, game, false, false};
++  const nr::AdapterInfo igpu{"AMD Radeon(TM) Graphics", 0x1002, 64ULL << 30, 0x2ULL, false, true};
++  const nr::AdapterInfo r9700{"AMD Radeon AI PRO R9700", 0x1002, 32ULL << 30, 0x3ULL, false, false};
++  CHECK(nr::PickNetworkAdapter({game_gpu, igpu}, game, "other") == 0);
++  CHECK(nr::PickNetworkAdapter({game_gpu, igpu, r9700}, game, "other") == 0x3ULL);
++  CHECK(nr::PickNetworkAdapter({game_gpu, igpu}, game, "radeon(tm)") == 0x2ULL);
 +}
 +
 +TEST_CASE("PickNetworkAdapter matches a name substring case-insensitively") {
