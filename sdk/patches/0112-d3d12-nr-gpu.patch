@@ -15,7 +15,7 @@ index 0a49155..75426c6 100644
  
  typedef struct AcuNrFrame
 diff --git a/include/rex/graphics/d3d12/gow2_nr_params.h b/include/rex/graphics/d3d12/gow2_nr_params.h
-index 611aee1..2a238ba 100644
+index 611aee1..106729c 100644
 --- a/include/rex/graphics/d3d12/gow2_nr_params.h
 +++ b/include/rex/graphics/d3d12/gow2_nr_params.h
 @@ -7,6 +7,7 @@
@@ -34,7 +34,7 @@ index 611aee1..2a238ba 100644
  };
  
  namespace detail {
-@@ -89,16 +91,74 @@ struct BridgeKey {
+@@ -89,16 +91,103 @@ struct BridgeKey {
    int reuse = 0;
    bool small_network = false;
    int32_t queue_priority = 0;
@@ -61,6 +61,10 @@ index 611aee1..2a238ba 100644
 +  uint64_t luid = 0;  // (uint64_t(uint32_t(HighPart)) << 32) | LowPart
 +  bool software = false;
 +  bool integrated = false;
++  uint32_t device_id = 0;
++  uint32_t subsys_id = 0;
++  uint32_t revision = 0;
++  int64_t pci_location = -1;  // (bus << 8) | (device << 3) | function; -1 when the adapter has no PCI address
 +};
 +
 +inline char LowerChar(char ch) {
@@ -94,12 +98,37 @@ index 611aee1..2a238ba 100644
 +  return best ? best->luid : 0;
 +}
 +
++inline bool SamePciIdentity(const AdapterInfo& a, const AdapterInfo& b) {
++  return a.device_id != 0 && a.vendor == b.vendor && a.device_id == b.device_id && a.subsys_id == b.subsys_id &&
++         a.revision == b.revision;
++}
++
++// A display driver can list the game's card again under a second LUID with no PCI address (measured on an
++// RX 7800 XT); the game's device may sit on either one.
++inline bool SameCard(const AdapterInfo& a, const AdapterInfo& game) {
++  if (a.luid == game.luid) return true;
++  if (a.pci_location >= 0 && game.pci_location >= 0) return a.pci_location == game.pci_location;
++  return SamePciIdentity(a, game);
++}
++
++inline const AdapterInfo* FindByLuid(const std::vector<AdapterInfo>& adapters, uint64_t luid) {
++  for (const AdapterInfo& adapter : adapters) {
++    if (adapter.luid == luid) return &adapter;
++  }
++  return nullptr;
++}
++
++inline bool IsGameCard(const AdapterInfo& adapter, const AdapterInfo* game, uint64_t game_luid) {
++  return game ? SameCard(adapter, *game) : adapter.luid == game_luid;
++}
++
 +inline uint64_t PickNetworkAdapter(const std::vector<AdapterInfo>& adapters, uint64_t game_luid,
 +                                   std::string_view gpu) {
 +  if (IsGameGpu(gpu)) return 0;
++  const AdapterInfo* game = FindByLuid(adapters, game_luid);
 +  std::vector<const AdapterInfo*> candidates;
 +  for (const AdapterInfo& adapter : adapters) {
-+    if (adapter.software || adapter.vendor != 0x1002 || adapter.luid == game_luid) continue;
++    if (adapter.software || adapter.vendor != 0x1002 || IsGameCard(adapter, game, game_luid)) continue;
 +    candidates.push_back(&adapter);
 +  }
 +  if (candidates.empty()) return 0;
@@ -112,7 +141,7 @@ index 611aee1..2a238ba 100644
  
  inline bool NeedsRecreate(const BridgeKey& current, const BridgeKey& wanted) {
 diff --git a/src/graphics/d3d12/gow2_nr.cpp b/src/graphics/d3d12/gow2_nr.cpp
-index 4a21826..e51e394 100644
+index 4a21826..83c4d2c 100644
 --- a/src/graphics/d3d12/gow2_nr.cpp
 +++ b/src/graphics/d3d12/gow2_nr.cpp
 @@ -4,6 +4,7 @@
@@ -123,15 +152,17 @@ index 4a21826..e51e394 100644
  #include <cstdlib>
  #include <cstring>
  #include <string>
-@@ -11,6 +12,7 @@
+@@ -11,6 +12,9 @@
  #include <vector>
  #include <windows.h>
  #include <d3d12.h>
 +#include <dxgi.h>
++#include <winternl.h>  // NTSTATUS, which d3dkmthk.h uses without defining
++#include <d3dkmthk.h>
  
  #include <rex/cvar.h>
  #include <rex/graphics/d3d12/command_processor.h>
-@@ -30,9 +32,17 @@ REXCVAR_DEFINE_BOOL(gow2_nr_small, false, "gfx",
+@@ -30,9 +34,17 @@ REXCVAR_DEFINE_BOOL(gow2_nr_small, false, "gfx",
                      "Use the small distilled network (dlssnr-amd\\dlssnr-small.bin)");
  REXCVAR_DEFINE_STRING(gow2_nr_priority, "high", "gfx",
                        "Queue priority of the filter's GPU work: high (default; keeps it fast with the frame rate capped), medium, low, realtime, default (the driver's)");
@@ -149,7 +180,7 @@ index 4a21826..e51e394 100644
  namespace {
  
  using Microsoft::WRL::ComPtr;
-@@ -69,6 +79,7 @@ nr::Settings ReadSettings() {
+@@ -69,6 +81,7 @@ nr::Settings ReadSettings() {
    s.temporal = float(REXCVAR_GET(gow2_nr_temporal));
    s.small_network = REXCVAR_GET(gow2_nr_small);
    s.queue_priority = nr::QueuePriorityFromName(REXCVAR_GET(gow2_nr_priority));
@@ -157,7 +188,7 @@ index 4a21826..e51e394 100644
    return s;
  }
  
-@@ -142,6 +153,74 @@ ComPtr<ID3D12Resource> MakeTarget(ID3D12Device* device, uint32_t w, uint32_t h,
+@@ -142,6 +155,113 @@ ComPtr<ID3D12Resource> MakeTarget(ID3D12Device* device, uint32_t w, uint32_t h,
    return resource;
  }
  
@@ -174,7 +205,43 @@ index 4a21826..e51e394 100644
 +  info.luid = (uint64_t(uint32_t(desc.AdapterLuid.HighPart)) << 32) |
 +              uint32_t(desc.AdapterLuid.LowPart);
 +  info.software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
++  info.device_id = desc.DeviceId;
++  info.subsys_id = desc.SubSysId;
++  info.revision = desc.Revision;
 +  return info;
++}
++
++template <typename Fn>
++Fn Gdi32Function(const char* name) {
++  const HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
++  return gdi32 ? reinterpret_cast<Fn>(GetProcAddress(gdi32, name)) : nullptr;
++}
++
++int64_t PciLocationFromAddress(const D3DKMT_ADAPTERADDRESS& address) {
++  if (address.BusNumber > 0xFF || address.DeviceNumber > 31 || address.FunctionNumber > 7) return -1;
++  return (int64_t(address.BusNumber) << 8) | (address.DeviceNumber << 3) | address.FunctionNumber;
++}
++
++// A display driver's second LUID for the game's card has no PCI address (bus 0xFFFFFFFF): -1.
++int64_t QueryPciLocation(LUID luid) {
++  static const auto open = Gdi32Function<PFND3DKMT_OPENADAPTERFROMLUID>("D3DKMTOpenAdapterFromLuid");
++  static const auto query = Gdi32Function<PFND3DKMT_QUERYADAPTERINFO>("D3DKMTQueryAdapterInfo");
++  static const auto close = Gdi32Function<PFND3DKMT_CLOSEADAPTER>("D3DKMTCloseAdapter");
++  if (!open || !query || !close) return -1;
++  D3DKMT_OPENADAPTERFROMLUID opened{};
++  opened.AdapterLuid = luid;
++  if (open(&opened) != 0) return -1;
++  D3DKMT_ADAPTERADDRESS address{};
++  D3DKMT_QUERYADAPTERINFO info{};
++  info.hAdapter = opened.hAdapter;
++  info.Type = KMTQAITYPE_ADAPTERADDRESS;
++  info.pPrivateDriverData = &address;
++  info.PrivateDriverDataSize = sizeof(address);
++  const bool ok = query(&info) == 0;
++  D3DKMT_CLOSEADAPTER closing{};
++  closing.hAdapter = opened.hAdapter;
++  close(&closing);
++  return ok ? PciLocationFromAddress(address) : -1;
 +}
 +
 +// DXGI has no integrated flag; D3D12 reports a unified memory architecture for an integrated GPU.
@@ -203,7 +270,10 @@ index 4a21826..e51e394 100644
 +    DXGI_ADAPTER_DESC1 desc{};
 +    if (FAILED(adapter->GetDesc1(&desc))) continue;
 +    nr::AdapterInfo info = AdapterFromDesc(desc);
-+    if (info.vendor == 0x1002 && !info.software) info.integrated = IsIntegratedAdapter(adapter.Get());
++    if (info.vendor == 0x1002 && !info.software) {
++      info.integrated = IsIntegratedAdapter(adapter.Get());
++      info.pci_location = QueryPciLocation(desc.AdapterLuid);
++    }
 +    adapters.push_back(info);
 +  }
 +  return adapters;
@@ -232,7 +302,7 @@ index 4a21826..e51e394 100644
  void DestroyBridge() {
    if (g.bridge) g.destroy(g.bridge);
    g.bridge = nullptr;
-@@ -189,6 +268,15 @@ void CreateBridge(D3D12CommandProcessor& cp, const nr::Settings& settings, uint3
+@@ -189,6 +309,15 @@ void CreateBridge(D3D12CommandProcessor& cp, const nr::Settings& settings, uint3
    config.networkHeight = 0;
    config.network = settings.small_network ? 1 : 0;
    config.queuePriority = settings.queue_priority;
@@ -249,7 +319,7 @@ index 4a21826..e51e394 100644
    g.next_check = NowSeconds() + nr::kCreateGraceSeconds;
    if (!g.bridge) g.status = "NR: create failed";
 diff --git a/tests/unit/graphics/nr_params_test.cpp b/tests/unit/graphics/nr_params_test.cpp
-index 6c4719b..6c6ac3a 100644
+index 6c4719b..f7f621d 100644
 --- a/tests/unit/graphics/nr_params_test.cpp
 +++ b/tests/unit/graphics/nr_params_test.cpp
 @@ -110,6 +110,9 @@ TEST_CASE("Bridge keys detect recreation needs") {
@@ -275,7 +345,7 @@ index 6c4719b..6c6ac3a 100644
    nr::Settings reuse_one;
    reuse_one.reuse = 1;
    CHECK(nr::KeyFor(reuse_one, 1280, 704).reuse == 0);
-@@ -244,6 +253,70 @@ TEST_CASE("Watchdog rebuilds instead of pausing long after a rebuild") {
+@@ -244,6 +253,98 @@ TEST_CASE("Watchdog rebuilds instead of pausing long after a rebuild") {
    CHECK(step.next.rebuilt_at == 135.0);
  }
  
@@ -321,6 +391,34 @@ index 6c4719b..6c6ac3a 100644
 +  CHECK(nr::PickNetworkAdapter({game_gpu, igpu}, game, "other") == 0);
 +  CHECK(nr::PickNetworkAdapter({game_gpu, igpu, r9700}, game, "other") == 0x3ULL);
 +  CHECK(nr::PickNetworkAdapter({game_gpu, igpu}, game, "radeon(tm)") == 0x2ULL);
++}
++
++nr::AdapterInfo Card(const char* name, uint64_t luid, uint32_t device_id, int64_t pci_location,
++                     uint64_t dedicated = 16ULL << 30) {
++  nr::AdapterInfo info{name, 0x1002, dedicated, luid, false, false};
++  info.device_id = device_id;
++  info.subsys_id = 0x2427148c;
++  info.revision = 200;
++  info.pci_location = pci_location;
++  return info;
++}
++
++TEST_CASE("PickNetworkAdapter other skips the game card's virtual twin") {
++  // Measured: a display driver adds the RX 7800 XT again under a second LUID with no PCI address.
++  const nr::AdapterInfo card = Card("AMD Radeon RX 7800 XT", 0x16cb9ULL, 0x747e, 3 << 8);
++  const nr::AdapterInfo twin = Card("AMD Radeon RX 7800 XT", 0x27f1eULL, 0x747e, -1);
++  const nr::AdapterInfo r9700 = Card("AMD Radeon AI PRO R9700", 0x3ULL, 0x7551, 7 << 8, 8ULL << 30);
++  CHECK(nr::PickNetworkAdapter({card, twin}, card.luid, "other") == 0);
++  CHECK(nr::PickNetworkAdapter({card, twin}, twin.luid, "other") == 0);
++  CHECK(nr::PickNetworkAdapter({card, twin, r9700}, card.luid, "other") == r9700.luid);
++  CHECK(nr::PickNetworkAdapter({card, twin, r9700}, twin.luid, "other") == r9700.luid);
++  CHECK(nr::PickNetworkAdapter({card, twin}, card.luid, "7800") == 0);
++}
++
++TEST_CASE("PickNetworkAdapter other takes an identical second card at another PCI address") {
++  const nr::AdapterInfo first = Card("AMD Radeon RX 7800 XT", 0x1ULL, 0x747e, 3 << 8);
++  const nr::AdapterInfo second = Card("AMD Radeon RX 7800 XT", 0x2ULL, 0x747e, 7 << 8);
++  CHECK(nr::PickNetworkAdapter({first, second}, first.luid, "other") == second.luid);
 +}
 +
 +TEST_CASE("PickNetworkAdapter matches a name substring case-insensitively") {
