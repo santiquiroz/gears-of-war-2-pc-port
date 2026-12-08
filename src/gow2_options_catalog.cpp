@@ -517,8 +517,8 @@ void AddGraphicsUpscaling(std::vector<Setting>& out) {
       .need = Need::kNeuralFilter,
       .label_en = "Apply the neural filter sweet spot",
       .label_es = "Aplicar el punto fino del filtro neuronal",
-      .help_en = "Sets the upscaler, render scale, frame generation and neural filter to the smoothest balance with the most detail: FSR 4 from a 75 % render scale, frame generation on and the lighter network at strength 1. Render scale and frame generation need a restart.",
-      .help_es = "Ajusta el reescalador, la escala de render, la generación de cuadros y el filtro neuronal al equilibrio más fluido con más detalle: FSR 4 desde una escala de render del 75 %, generación de cuadros activa y la red liviana con intensidad 1. La escala de render y la generación de cuadros requieren reiniciar."});
+      .help_en = "Sets the upscaler, frame generation, neural filter and frame pacing to the measured balance: FSR 4, the lighter network at strength 1, VSync on with no frame rate limit so every frame lands on a display refresh, and frame generation off because the game already fills the refresh rate. Turn frame generation on only if your frame rate stays below the refresh rate. Frame generation needs a restart.",
+      .help_es = "Ajusta el reescalador, la generación de cuadros, el filtro neuronal y el ritmo de cuadros al equilibrio medido: FSR 4, la red liviana con intensidad 1, sincronización vertical activa y sin límite de FPS para que cada cuadro caiga en un refresco de la pantalla, y la generación de cuadros apagada porque el juego ya llena la frecuencia de la pantalla. Activa la generación de cuadros solo si tus FPS quedan por debajo de la frecuencia. La generación de cuadros requiere reiniciar."});
   out.push_back(Setting{
       .id = "present_effect",
       .tab = Tab::kGraphics,

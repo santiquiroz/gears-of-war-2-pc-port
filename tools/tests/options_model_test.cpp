@@ -694,10 +694,6 @@ void TestNrSweetSpot() {
   std::vector<Setting> catalog;
   catalog.push_back(MakeRow("upscaler", Kind::kChoice, Tab::kGraphics));
   catalog.back().choices = {{"off", "Off", "Apagado"}, {"fsr4", "FSR 4", "FSR 4"}};
-  catalog.push_back(MakeRow("gow2_render_scale", Kind::kChoice, Tab::kGraphics));
-  catalog.back().apply = Apply::kRestart;
-  catalog.back().choices = {{"100", "100 %", "100 %"}, {"75", "75 %", "75 %"}};
-  catalog.back().label_en = "Render scale";
   catalog.push_back(MakeRow("gow2_frame_generation", Kind::kChoice, Tab::kGraphics));
   catalog.back().apply = Apply::kRestart;
   catalog.back().choices = {{"off", "Off", "Apagado"}, {"fsr3", "FSR 3", "FSR 3"}};
@@ -706,11 +702,16 @@ void TestNrSweetSpot() {
   catalog.push_back(MakeRow("gow2_nr_small", Kind::kToggle, Tab::kGraphics));
   catalog.push_back(MakeRow("gow2_nr_intensity", Kind::kNumber, Tab::kGraphics));
   catalog.back().min = 0.5; catalog.back().max = 2.0; catalog.back().step = 0.25;
+  catalog.push_back(MakeRow("vsync", Kind::kToggle, Tab::kGraphics));
+  catalog.push_back(MakeRow("gow2_unlock_fps", Kind::kToggle, Tab::kGraphics));
+  catalog.push_back(MakeRow("gow2_fps_cap", Kind::kChoice, Tab::kGraphics));
+  catalog.back().choices = {{"0", "Off", "Sin límite"}, {"60", "60", "60"}};
   catalog.push_back(MakeRow("gow2_nr_sweet_spot", Kind::kAction, Tab::kGraphics));
 
   FakeValues values;
-  values.current = {{"upscaler", "off"}, {"gow2_render_scale", "100"}, {"gow2_frame_generation", "off"},
-                    {"gow2_nr", "false"}, {"gow2_nr_small", "false"}, {"gow2_nr_intensity", "1.5"}};
+  values.current = {{"upscaler", "off"}, {"gow2_frame_generation", "fsr3"},
+                    {"gow2_nr", "false"}, {"gow2_nr_small", "false"}, {"gow2_nr_intensity", "1.5"},
+                    {"vsync", "false"}, {"gow2_unlock_fps", "false"}, {"gow2_fps_cap", "60"}};
   values.defaults = values.current;
   Context ctx;
   State state;
@@ -734,20 +735,15 @@ void TestNrSweetSpot() {
   }
 
   auto pending = RestartPending(state, catalog, values, ctx);
-  Expect(pending.size() == 2, "restart pending lists two rows");
-  bool has_render = false, has_fg = false;
-  for (const auto& label : pending) {
-    if (label == "Render scale") has_render = true;
-    if (label == "Frame generation") has_fg = true;
-  }
-  Expect(has_render && has_fg, "restart pending includes render scale and frame generation");
+  Expect(pending.size() == 1 && pending[0] == "Frame generation", "restart pending lists only frame generation");
 
   const auto rows = Rows(state, catalog, values, ctx);
   Expect(!rows[static_cast<size_t>(action_index)].changed, "action row itself never shows changed");
 
   state = State();
-  values.current = {{"upscaler", "off"}, {"gow2_render_scale", "100"}, {"gow2_frame_generation", "off"},
-                    {"gow2_nr", "false"}, {"gow2_nr_small", "false"}, {"gow2_nr_intensity", "1.5"}};
+  values.current = {{"upscaler", "off"}, {"gow2_frame_generation", "fsr3"},
+                    {"gow2_nr", "false"}, {"gow2_nr_small", "false"}, {"gow2_nr_intensity", "1.5"},
+                    {"vsync", "false"}, {"gow2_unlock_fps", "false"}, {"gow2_fps_cap", "60"}};
   values.defaults = values.current;
   values.rejected = "gow2_nr_small";
   CaptureLaunch(state, catalog, values);
@@ -757,10 +753,12 @@ void TestNrSweetSpot() {
   ExpectOutcome(outcome, Outcome::Kind::kChanged, "gow2_nr_sweet_spot", "sweet spot still returns Changed with rejection");
 
   Expect(values.Get("upscaler") == "fsr4", "upscaler still set despite rejection");
-  Expect(values.Get("gow2_render_scale") == "75", "render scale still set despite rejection");
-  Expect(values.Get("gow2_frame_generation") == "fsr3", "frame generation still set despite rejection");
+  Expect(values.Get("gow2_frame_generation") == "off", "frame generation still set despite rejection");
   Expect(values.Get("gow2_nr") == "true", "nr still set despite rejection");
   Expect(values.Get("gow2_nr_intensity") == "1", "nr intensity still set despite rejection");
+  Expect(values.Get("vsync") == "true", "vsync still set despite rejection");
+  Expect(values.Get("gow2_unlock_fps") == "true", "unlock fps still set despite rejection");
+  Expect(values.Get("gow2_fps_cap") == "0", "fps cap still set despite rejection");
   Expect(values.Get("gow2_nr_small") == "false", "rejected row stays at original value");
 }
 

@@ -131,7 +131,7 @@ Platforms: `PC` = Windows and Linux, `Windows` = Windows only, `Android`, `all` 
 | Neural filter (experimental) | `gow2_nr` | on, off (shown only when `acu_nr_bridge.dll` is installed) | now | Windows |
 | Neural filter strength | `gow2_nr_intensity` | 0.5 ... 2.0 (x; shown only when `acu_nr_bridge.dll` is installed, with the filter on) | now | Windows |
 | Lighter neural network | `gow2_nr_small` | on, off (shown only when `acu_nr_bridge.dll` is installed, with the filter on) | now | Windows |
-| Apply neural filter sweet spot | `gow2_nr_sweet_spot` | action (sets upscaler=FSR 4, render scale=75 %, frame generation=FSR (4 or 3), neural filter=on, lighter network=on, intensity=1) | now | Windows |
+| Apply neural filter sweet spot | `gow2_nr_sweet_spot` | action (sets upscaler=FSR 4, frame generation=off, neural filter=on, lighter network=on, intensity=1, VSync=on, unlock frame rate=on, frame rate limit=off) | now | Windows |
 | Final image filter | `present_effect` | bilinear, FSR 1, CAS (SGSR on Android; Vulkan list on Linux, as on Android) | restart | all |
 | FSR 1 softening | `present_fsr_sharpness_reduction` | 0 ... 2 | now | all |
 | CAS sharpness | `present_cas_additional_sharpness` | 0 ... 1 | now | all |
