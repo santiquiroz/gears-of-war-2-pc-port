@@ -335,6 +335,9 @@ class Gow2App : public rex::ReXApp {
     if (!rex::glue::NativeRendererActive()) return;
     SetIfUnset("gpu_native_surfaces", "true");
     SetIfUnset("gpu_native_resolves", "true");
+    // A dropped EDRAM ownership transfer leaves a render target with stale or garbage data: black blocks on
+    // characters in cinematics (#78). Keeping them all measured no frame rate cost (ch05, 1440p FSR 4).
+    SetIfUnset("gpu_native_keep_transfers", "all");
     REXLOG_INFO("gow2 native renderer on (gow2_native_renderer '{}'; set gow2_native_renderer = \"off\" in gow2.toml "
                 "to change)", rex::cvar::Query<std::string>("gow2_native_renderer"));
   }

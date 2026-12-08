@@ -20,6 +20,23 @@ Keeping only depth-to-depth copies removes it. In the hospital the mode then dro
 3,000 tiles of colour-to-depth, depth-to-colour and colour-to-colour copies (ten kinds, the largest
 `C0->D0`, `C3->C0` and `D0->C3`, about 700 tiles each), with the same picture.
 
+2026-12-08: the chapter 5 opening cinematic shows what dropping them costs. Close-ups of the armour get
+black blocks with stepped edges about 16 pixels wide, and a flickering black trail beside characters
+(issue #78 and a player report, neural filter off). The blocks hold the tonemap's black floor (4,4,4): zero
+or NaN HDR colour that the cinematic's depth of field spreads to its own lower resolution. They come and go
+between runs: 4 of 8 captures had them in one run and 0 of 8 in another. Measured at 2560x1440 with
+FSR 4 and the player's graphics settings:
+
+| Native renderer | Black blocks | fps (uncapped, ch05 standing) |
+|---|---|---|
+| on, built-in policy (drops colour copies) | yes | 97.0 |
+| on, `gpu_native_resolves = false` | fewer | — |
+| on, `gpu_native_keep_transfers = all` | none | 97.1 |
+| off (emulated, host render targets at 16:9) | none | 97.3 |
+
+The game now sets `gpu_native_keep_transfers = "all"` with the native renderer unless the player set it,
+so no colour copy is dropped. Keeping them all cost nothing measurable there.
+
 ## Numbers (hospital, 720p internal, unlocked, same build, other jobs running on the PC)
 
 | Mode | fps | Texture loads / 5 s |
