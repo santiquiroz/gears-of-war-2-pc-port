@@ -120,12 +120,27 @@ void TestWidescreenChoices() {
   if (!aspect) return;
   bool has_16_10 = false;
   bool has_4_3 = false;
+  const options::Choice* off = nullptr;
   for (const auto& choice : aspect->choices) {
     has_16_10 = has_16_10 || choice.value == "16:10";
     has_4_3 = has_4_3 || choice.value == "4:3";
+    if (choice.value == "off") off = &choice;
   }
   Expect(has_16_10, "aspect ratio offers 16:10");
   Expect(has_4_3, "aspect ratio offers 4:3");
+  Expect(off != nullptr, "aspect ratio keeps the persisted off value");
+  if (off) {
+    Expect(off->label_en == "16:9 (Original)", "off choice reads 16:9 (Original) in English");
+    Expect(off->label_es == "16:9 (Original)", "off choice reads 16:9 (Original) in Spanish");
+  }
+  Expect(aspect->choices.size() >= 2 && aspect->choices[1].value == "off",
+         "off choice keeps its position after Automatic");
+  Expect(aspect->help_en.find("16:9") != std::string_view::npos &&
+             aspect->help_en.find("original") != std::string_view::npos,
+         "English aspect help says off uses the original 16:9 format");
+  Expect(aspect->help_es.find("16:9") != std::string_view::npos &&
+             aspect->help_es.find("original") != std::string_view::npos,
+         "Spanish aspect help says off uses the original 16:9 format");
 }
 
 void TestPageTabs() {
