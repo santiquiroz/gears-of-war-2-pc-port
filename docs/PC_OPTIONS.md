@@ -116,9 +116,14 @@ Platforms: `PC` = Windows and Linux, `Windows` = Windows only, `Android`, `all` 
 | Frame rate limit | `gow2_fps_cap` | off, VRR, 30 ... 240 | now | all |
 | Adaptive frame rate limit | `gow2_fps_cap_adaptive` | on, off | now | all |
 | Field of view | `gow2_fov` | 70 ... 130 (%) | now | all |
+| Aspect ratio | `gow2_widescreen` | automatic, 16:9 (Original), 16:10, 4:3, 21:9, 32:9 | restart | all |
 | Frame counter | `gow2_show_fps` | off, on (game fps and frame time; top-left, top-center on Android) | now | all |
 | Keep 16:9 shape | `present_letterbox` | on (black bars), off (fill: crop up to 10 % top and bottom, stretch the rest) | now | Android |
 | Display refresh hint | `present_android_frame_rate` | phone default, 30 ... 120 | restart | Android |
+
+Display > Aspect ratio > 16:9 (Original) is `gow2_widescreen = "off"` and
+applies after a restart; use it as the 16:9 baseline when comparing against
+wider ratios (issue #78).
 
 ## Graphics
 
@@ -149,6 +154,14 @@ Platforms: `PC` = Windows and Linux, `Windows` = Windows only, `Android`, `all` 
 | Dump textures | `texture_dump` | on, off (advanced); dump with Texture pack set to Off so Build texture pack finds them | restart | Windows |
 | Sustained performance | `gow2_android_sustained_performance` | on, off | restart | Android |
 | Engine settings | `gow2_system_settings` | text (advanced) | restart | all |
+
+If Direct3D 12 fails on Windows before the options can be opened, update the
+GPU driver first. As a one-time check, run `gow2.exe --gpu_backend=vulkan`
+from the folder holding the exe (experimental; needs a Vulkan-capable GPU and
+driver). The command line does not change the saved configuration; to keep
+Vulkan, pick it in PC Options or set it in the user `gow2.toml`. If characters
+render black under Vulkan on Windows, switching back to Direct3D 12 is the
+workaround confirmed by the reporter (issue #78).
 
 The "Build texture pack" page holds: Scale (`gow2_texture_build_scale`: 2x, 4x), Quality
 (`gow2_texture_build_quality`: same as the disc, BC7), the dump count with the expected video memory
