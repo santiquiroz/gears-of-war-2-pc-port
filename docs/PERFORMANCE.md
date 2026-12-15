@@ -232,6 +232,26 @@ So nobody tries them again without a new reason:
 | The NDK's default hardening (`-fstack-protector-strong`, `_FORTIFY_SOURCE`, unwind tables) off for the generated code on Android | In a sample file, 5 of 243 functions carry a stack canary and the code is 0.15 % larger with it; not worth a build exception |
 | The command processor writes the ring buffer's read pointer back after each block of packets instead of after the whole queue (SDK 0088, `gpu_read_pointer_writeback_blocks`), so the game's wait for ring space ends sooner (section 5 #19) | No effect. On the phone, fps -2.4 and fps per GHz -3.7 with the linear heat drift removed, and the GPU command thread 59 % to 55 % of a core: the command processor itself waits for the GPU, so the pointer does not move sooner. In WSL2, 76.1 against 75.5 M cycles a frame for the process. In the series since 0.4.4 but off by default, to try with `gow2_gpu_wait_sleep_us` (the render thread sleeps between polls, so an early write could shorten its idle time) |
 
+## 6b. Evaluated in December 2026, port pending measurements
+
+[BadVibrati0ns/rexglue-sdk](https://github.com/BadVibrati0ns/rexglue-sdk) carries the Proving Ground
+Recompiled SDK patch (BSD-3-Clause, credited there) on v0.10.0: a known-register bitset and type-0
+register ranges in the command processor (`gpu_type0_register_ranges`), Vulkan submission on a second
+thread (`vulkan_async_submission`), descriptor-set reuse and merged draw binds, shared-memory pages
+the CPU keeps rewriting compared instead of write-protected (`shared_memory_hot_page_uploads`,
+upload windows, invalidations that stop at texture watches), render-target transfers skipped when a
+full-screen rectangle overwrites them, and vblank pacing options. Measured there (Tony Hawk's
+Proving Ground, Linux, RTX 4090 Laptop, emulated renderer at 720p): 50.6 to 154.3 fps. Our tree
+already has the cousins of some of these (0070 bulk register writes, measured inside the spread on
+PC; 0082 texture descriptor reuse on Vulkan; 0054 whole-block uploads), but not the async submission
+thread, the hot-page comparison or the transfer skip. Not ported yet: each needs an A/B on this
+port's Vulkan path in a CPU-bound scene (hospital at 720p internal) with the per-stage timings, on a
+free GPU - the async submission thread in particular changes thread lifetimes around every queue
+submission. The CrownPark fork's pipeline-state hash cache (a 64-entry MRU keyed on the masked
+registers the Vulkan pipeline description actually reads, 95-97 % hit rate on their title) is the
+other candidate in the same class: correct only if the key covers every register
+`GetCurrentStateDescription` reads.
+
 ## 7. How to measure
 
 - PC: `gow2_frame_log = true` logs `FRAMESTATS` (frame times) every 5 s; `d3d12_stats_log = true` the
