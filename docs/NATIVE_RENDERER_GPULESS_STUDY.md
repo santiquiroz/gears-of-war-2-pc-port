@@ -106,3 +106,14 @@ emisor de paquetes PM4 al ring (escribe headers `0x81xxxxxx` y carga útil en lo
 `0x20` del 10941. No es el emisor de fences de eventos (eso sigue sin identificar;
 candidatos no leídos: `sub_8298E2E0` y `sub_8298DE88`, este último lector de los bits
 `0x10`/`0x40` del mismo byte).
+
+Iteración 2 del spike (misma sesión): con el hook del frontend sobre `sub_8298C2A0`
+(la espera) devolviendo al instante con el spike activo, el bloqueo persiste igual, y el
+hook confirma que `sub_8298C2A0` **nunca se llama** tras aplicar la máscara (el propio
+`sub_8298C1A0` la salta con el bit `0x80`). El hilo del juego se bloquea en otra espera:
+lo probable es el bucle de espacio de ring en los emisores de paquetes o el poll de
+compleción de fence en Present, ambos inline en el código del runtime. Tampoco hay ningún
+escritor del bit `0x80` en el código del juego (búsqueda de stores a `+10940` con
+`128|0x80` cerca: ninguno): en Gears 3 el host pone el flag igual que este spike. Siguiente
+paso: identificar con Ghidra el emisor de fences y el camino de Present de esta build
+concreta, o muestrear dónde se bloquea el hilo con un volcado de pila en vivo.

@@ -686,4 +686,22 @@ REX_HOOK_RAW(sub_8298C1A0) {
   __imp__sub_8298C1A0(ctx, base);
 }
 
+// GPU-less spike, part 2 (docs/NATIVE_RENDERER_GPULESS_STUDY.md): with the spike mask on, the submit
+// gate (device+10940 bit 0x80) stops kick-off, and this wait must also complete at once or the guest
+// blocks on its first fence - pretending completion here is what squarehole360's fence bridge does
+// with the serial table. Spike only; never without the mask.
+REX_EXTERN(__imp__sub_8298C2A0);
+REX_HOOK_RAW(sub_8298C2A0) {
+  static std::atomic<uint64_t> calls{0};
+  const uint64_t n = calls.fetch_add(1, std::memory_order_relaxed);
+  if (REXCVAR_GET(gow2_gpu_less_spike_mask) != 0) {
+    if (n < 5 || n % 10000 == 0) {
+      REXLOG_INFO("GPULESS spike: wait sub_8298C2A0 call {} skipped (r3={:08X} r4={} r5={} r6={})", n,
+                  ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+    }
+    return;
+  }
+  __imp__sub_8298C2A0(ctx, base);
+}
+
 #endif  // !defined(GOW2_NATIVE_PROBE_BUILD)
