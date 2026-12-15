@@ -247,10 +247,12 @@ PC; 0082 texture descriptor reuse on Vulkan; 0054 whole-block uploads), but not 
 thread, the hot-page comparison or the transfer skip. Not ported yet: each needs an A/B on this
 port's Vulkan path in a CPU-bound scene (hospital at 720p internal) with the per-stage timings, on a
 free GPU - the async submission thread in particular changes thread lifetimes around every queue
-submission. The CrownPark fork's pipeline-state hash cache (a 64-entry MRU keyed on the masked
-registers the Vulkan pipeline description actually reads, 95-97 % hit rate on their title) is the
-other candidate in the same class: correct only if the key covers every register
-`GetCurrentStateDescription` reads.
+submission. The CrownPark fork's pipeline-state cache is implemented here as 0119 (64-entry MRU in
+Vulkan `ConfigurePipeline`, exact-equality key over the shader hashes/modifications, the primitive
+fields, normalized depth/color, the render pass key and the three registers
+`GetCurrentStateDescription` reads); its gain still wants the same A/B. Their texture-fetch
+memoization (13-30 % identical fetch-constant rewrites on their title) is partly covered by 0117's
+fetch-stage skip, which compares the whole 768-byte fetch block per frame instead of per write.
 
 ## 7. How to measure
 
