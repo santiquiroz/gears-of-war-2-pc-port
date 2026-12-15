@@ -44,6 +44,13 @@ REXCVAR_DEFINE_STRING(gow2_native_frontend, "auto", "Display",
 REXCVAR_DEFINE_BOOL(gow2_native_frontend_suppress, true, "Display",
                     "Native frontend: turn the library's state, constant and shader packets of each rewritten "
                     "draw into NOPs, so they reach the GPU only from the snapshot. Read once at start.");
+REXCVAR_DEFINE_INT32(gow2_gpu_less_spike_mask, 0, "Testing",
+                     "GPU-less spike (docs/NATIVE_RENDERER_GPULESS_STUDY.md): OR this mask into the device "
+                     "flags byte at +10940 once, after the first captured draw. 0 is off; suggested first "
+                     "values 128 (submit gate) and 129 (submit + draw gates). Experiment only: with the "
+                     "submit gate on, the picture freezes on the last submitted frame while the guest "
+                     "keeps running, if the mode is what the study thinks it is")
+    .range(0, 255);
 REXCVAR_DEFINE_BOOL(gow2_native_frontend_timing, false, "Testing",
                     "Native frontend: time the hook work on the game's render thread (snapshots and packet walk "
                     "after each draw call, constant mirror) and log it with the NATIVEFRONT game line.");
@@ -55,7 +62,9 @@ namespace rex::glue::native_frontend {
 namespace {
 
 using rex::glue::guest::LoadU32;
+using rex::glue::guest::LoadU8;
 using rex::glue::guest::StoreU32;
+using rex::glue::guest::StoreU8;
 
 constexpr uint32_t kFramesPerReport = 300;
 constexpr uint32_t kBlocks = 128;          // 0x4000-0x47FF: 2048 dwords
@@ -373,6 +382,19 @@ void OnDrawUntimed(uint8_t* base, uint32_t device, uint32_t before, DrawFunction
                    uint32_t after_offset) {
   const uint32_t write = LoadU32(base, device + after_offset);
   if (write == before) return;  // nothing emitted (Clear with no flags left)
+  // GPU-less spike (docs/NATIVE_RENDERER_GPULESS_STUDY.md): once only, OR the requested mask into the
+  // device flags byte at +10940. The submit helper (sub_8298C1A0) and the draw emitters gate their ring
+  // writes on bits of this byte; which combination is the XDK no-GPU mode is exactly what the spike tests.
+  static std::atomic<bool> spike_applied{false};
+  {
+    const int32_t mask = REXCVAR_GET(gow2_gpu_less_spike_mask);
+    if (mask != 0 && !spike_applied.exchange(true)) {
+      const uint8_t before_byte = LoadU8(base, device + 10940);
+      StoreU8(base, device + 10940, uint8_t(before_byte | mask));
+      REXLOG_INFO("GPULESS spike: device+10940 {:02X} -> {:02X} (mask {:02X})",
+                  before_byte, uint8_t(before_byte | mask), uint8_t(mask));
+    }
+  }
   // write < before: the ring wrapped (sub_8298C1A0) during the call.
   if (write < before || (write - before) / 4 > kMaxSuppressDwords + 64) {
     g_ring_moved.fetch_add(1, std::memory_order_relaxed);

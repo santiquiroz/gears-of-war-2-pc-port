@@ -81,8 +81,21 @@ en `device+0x2B10` sin PIX hook) y el camino de Present/swap.
 
 ## Estado
 
-Solo identificación. Siguiente paso sugerido: completar la lista de lectores del byte 10940 y
-del emisor de fences, y una prueba de humo que ponga el bit tras cargar el menú principal y
-loguee si el juego sigue presentando (con el ejecutor todavía sin cablear ver debería ser
-pantalla negra o congelada: eso confirma que el modo hace lo que creemos antes de construir el
-drenaje).
+Identificación y primer spike (2026-12-15), detrás del cvar de prueba
+`gow2_gpu_less_spike_mask` en el frontend nativo (OR una vez en el byte 10940 tras el primer
+draw capturado; 0 = apagado):
+
+- Máscara `0x80` en el arranque: el juego llega hasta aplicar los script patches y se queda
+  ahí (sin FRAMESTATS nuevos; el proceso sigue vivo con el guard de input haciendo poll).
+- Máscara `0x80` ya en el nivel (capítulo 2 cargado y estable a ~75 fps): FRAMESTATS cada 5 s
+  hasta el spike, y ninguno después; la captura tras el spike tampoco llega. El hilo del juego
+  se bloquea en la siguiente espera.
+- Máscara `0x81` en el nivel: el mismo bloqueo.
+
+Lectura: el bit `0x80` sí es el gate del submit (sin él no hay FRAMESTATS nuevos porque el
+hilo que espera la fence no vuelve), pero la compleción de fences en CPU del modo sin GPU
+gatea en otro sitio que no son los bits `0x01`/`0x80` del byte 10940 - candidatos a leer en el
+emisor de fences: los bits del byte 10941, el global que `sub_8298C1A0` prueba
+(`0x82CD4BC4`) y el campo `device+13232` que también salta el submit. Siguiente paso:
+identificar el emisor de marcas de fence de Gears 2 (el que escribe el paquete de evento y
+guarda el serial) y su condición de compleción inmediata, antes de cablear drenaje alguno.
