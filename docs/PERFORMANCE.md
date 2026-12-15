@@ -57,6 +57,7 @@ numbers refer to that tree (`out\sdk-build\rexglue-sdk` after `scripts\build-sdk
 | RX 7900 XT (player report, #26) | Act 1, near the gas canisters, about 4,300 draws a frame | Native | 117 fps in calm areas, about 50 there |
 | Ryzen 9 7900X3D + RX 7800 XT | Chapter 2 hospital, 800x450 window, unlocked | Guest registers as C++ locals (section 5 #18) against the same tree without them, alternated A B B A | 184 and 177 fps with, 184 and 176 without: the same. `gow2.exe` 90.2 to 72.2 MB |
 | Same | Chapter 2 hospital, a window, unlocked, Vulkan (`gpu_backend = vulkan`), the 0.4.4 package | `vulkan_tight_render_area` (SDK 0089) switched live on, off, on, off, 30 s each | 192.9, 193.3, 193.0 and 192.5 fps: the same, as expected on a GPU that does not render in tiles; the same picture |
+| Same | Chapter 2 hospital, 720p internal, unlocked, VSync off, Vulkan, 2026-12-15 | 0.4.18 DLLs (0116) against 0117-0119 DLLs, ABAB, second `FRAMESTATS` window of each run | old 154.9 and 172.1 fps, new 159.1 and 152.1 fps: inside the run-to-run spread, no measurable gain in this GPU-bound scene and no pipeline failures in either (same error count); the constant/state caches target CPU-bound scenes, still to be measured there |
 
 The 7900 XT drop is about 20 ms for 4,300 draws, roughly 4.6 µs per draw: a CPU cost per draw on the
 GPU command thread (section 3.1), not pixels. That report was on 0.3.7, with the native front end on.
