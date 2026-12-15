@@ -1,0 +1,88 @@
+# Native renderer sin command processor: estudio del modo GPU-less de UE3 en Gears 2
+
+Estudio de solo identificación (2026-12-15), a partir de la implementación de
+[squarehole360](https://github.com/GloriousEggroll/squarehole360) para Gears of War 3
+(`docs/direct-renderer-plan.md` de ese repo: su Stage 1 «no command processor» ya funciona y es
+el default de su renderer nativo) y del layout del device que este repo ya conoce
+([NATIVE_RENDERER_DEVICE_LAYOUT.md](NATIVE_RENDERER_DEVICE_LAYOUT.md)). Nada de esto está
+implementado todavía en Gears 2; es el mapa para hacerlo sin redescubrir.
+
+## La idea (Stage 1 de squarehole360)
+
+El runtime Direct3D del XDK tiene un modo para correr sin GPU, pensado para detectar cuelgues:
+cuando está activo, el submit no escribe ni el ring buffer ni `CP_RB_WPTR`, y el emisor de
+marcas de fence completa el serial directamente en el bloque de completado del device. Squarehole
+activa ese modo una vez creado el device y ejecuta los draws capturados de las llamadas Direct3D
+directamente en el hilo del command processor (que queda ocioso sin paquetes), publicando los
+resultados de occlusion queries en cuanto se planifican. Resultado medido por ellos en Gears 3:
+sin decodificar PM4, sin emparejar paquetes, sin la latencia de ida y vuelta de las queries.
+
+## El flag en Gears 2
+
+En la misma vecindad del struct del device que en Gears 3 (allí `device+0x2B3D` bit `0x02`),
+pero el byte `device+10940` (`device+0x2ABC`) es un byte de flags del device con varios bits:
+26 funciones lo leen y 7 lo escriben en el código generado. Mapa de bits leídos (2026-12-15,
+búsqueda en `generated/default/*.cpp`):
+
+| Bit | Lectores que gatean con él |
+|---|---|
+| `0x80` | `sub_8298C1A0` (submit: salta pedir ring `sub_8298BC58`, abrir ventana `sub_8298B5B0` y kickoff `sub_8298C0C8`; y salta la espera `sub_8298C2A0`), `sub_8298BF40`, `sub_82989A10` |
+| `0x01` | `sub_82980210` y `sub_82980B20` (DrawIndexed: con el bit puesto salta la escritura del paquete `DRAW_INDX` al ring) |
+| `0x02`, `0x08`, `0x10`, `0x20`, `0x40` | estados y dibujos varios (`82989438`, `8297CA20`, `8297F570`, `82978120`, `82981ED8`, `8298DE88`, `8298F600`…) |
+
+Escritores: `sub_82803F38`, `sub_8297F570`/`sub_8297F8B8` (insertan el bit `0x01` desde un
+argumento: probablemente un set-state del runtime), `sub_82988F50`, `sub_829890C0`,
+`sub_82989438`, `sub_82990418`. El byte vecino 10941 bit `0x02` se pone en `sub_8298C1A0` tras
+esperar el submit normal, y su bit `0x20` gatea caminos en `sub_8298BF40`.
+
+Todavía no está aislado si el modo sin GPU de Gears 2 es un solo bit (candidato: `0x80`, que ya
+cubre submit y espera) o si el camino de cuelgue pone `0x80` y `0x01` a la vez (red de seguridad
+de dibujos). Antes de activar nada hay que encontrar quién pone el `0x80` en el runtime (la
+detección de cuelgue) y completar: el emisor de marcas de fence (en Gears 3 completa el serial
+en `device+0x2B10` sin PIX hook) y el camino de Present/swap.
+
+## Qué hay que construir del lado host
+
+1. **Activación**: poner los bits candidatos del byte 10940 del device una vez creado (punto: el
+   hook de creación de device que el frontend ya usa; ver DEVICE_LAYOUT). Detrás de un cvar nuevo,
+   reinicio requerido, nunca default al principio.
+2. **Ejecutor directo**: hoy el frontend nativo reescribe el `DRAW_INDX` *en el ring* y el
+   command processor lo encuentra como paquete `NATV`. Sin ring no hay paquetes: el hook tiene
+   que entregar el snapshot a una cola que el hilo del CP drene en orden de API (el
+   `PostDirectWork` de squarehole), incluyendo clears y los paquetes de estado que hoy viajan en
+   el ring. Las arenas rotan cada 4 frames; sin paquetes el drenaje marca el ritmo.
+3. **Queries**: la obtención de resultados (`GetData` sobre el device) tiene que esperar al
+   resultado real publicado por el ejecutor, no al serial de fence (que ahora se completa en
+   CPU al instante).
+4. **Present**: `VdSwap`/Present tiene ramas «sin GPU» en Gears 3; hay que encontrar la de
+   Gears 2 y sustituir el swap PM4 por el directo.
+5. **Memexport**: las copias GPU→guest siguen escribiendo memoria del invitado al ejecutarse en
+   el punto de API; con `readback_memexport=false` el modo de referencia de squarehole no lee
+   antes de tiempo. Verificar el default de este puerto antes de asumirlo.
+6. **Backpressure**: con las fences completando en CPU, lo único que frena al hilo del juego es
+   el límite de frames en vuelo del presentador; hay que conservar ese freno o el juego corre
+   por delante del host.
+
+## Riesgos y verificación
+
+- El bit puede tener lectores fuera del submit (creación de recursos, reset del device) que
+  asuman GPU presente; el estudio previo es una búsqueda exhaustiva de `device+10940` en el
+  código generado.
+- Sin paquetes desaparecen las defensas actuales por fallos parciales: un draw mal capturado ya
+  no cae al camino PM4 (hoy el frontend conserva el paquete original cuando no califica).
+- Verificación por fases como en el resto del puerto: primero solo el menú principal y la
+  pantalla de título (sin draws de escena), comparando contra el camino actual frame a frame;
+  después una escena pesada y una cinemática; al final el barrido de capítulos
+  (`scripts/chapter-sweep.ps1`).
+- Ganancia esperada si sale bien: desaparece el coste por draw del command processor en PC
+  (hoy el techo en escenas de muchos draws, PERFORMANCE §3.1) y la latencia de queries; en
+  Android el beneficio es menor mientras el coste sea de GPU por pase, pero el drenaje en orden
+  de API permite fusionar trabajo que hoy el PM4 separa.
+
+## Estado
+
+Solo identificación. Siguiente paso sugerido: completar la lista de lectores del byte 10940 y
+del emisor de fences, y una prueba de humo que ponga el bit tras cargar el menú principal y
+loguee si el juego sigue presentando (con el ejecutor todavía sin cablear ver debería ser
+pantalla negra o congelada: eso confirma que el modo hace lo que creemos antes de construir el
+drenaje).
