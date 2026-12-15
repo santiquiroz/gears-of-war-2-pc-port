@@ -99,3 +99,10 @@ emisor de fences: los bits del byte 10941, el global que `sub_8298C1A0` prueba
 (`0x82CD4BC4`) y el campo `device+13232` que también salta el submit. Siguiente paso:
 identificar el emisor de marcas de fence de Gears 2 (el que escribe el paquete de evento y
 guarda el serial) y su condición de compleción inmediata, antes de cablear drenaje alguno.
+
+Nota de la sesión (2026-12-15): `sub_8298BF40`, llamado siempre desde el submit, es un
+emisor de paquetes PM4 al ring (escribe headers `0x81xxxxxx` y carga útil en los buffers de
+`device+13368`/`device+13536`) con dos caminos según el bit `0x80` del byte 10940 y el bit
+`0x20` del 10941. No es el emisor de fences de eventos (eso sigue sin identificar;
+candidatos no leídos: `sub_8298E2E0` y `sub_8298DE88`, este último lector de los bits
+`0x10`/`0x40` del mismo byte).
