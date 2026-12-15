@@ -226,10 +226,39 @@ std::string D3d12GpuName() {
 #endif
 }
 
+bool VulkanBackend() {
+#if defined(_WIN32)
+  return rex::cvar::Query<std::string>("gpu_backend") == "vulkan";
+#else
+  return true;  // Linux and Android run on Vulkan; "any" there is not Direct3D 12.
+#endif
+}
+
 double ComputeWidescreenAspect() {
   const std::string mode = REXCVAR_GET(gow2_widescreen);
   const double parsed = widescreen::ParseAspect(mode, DisplayAspect());
-  if (mode != "auto" || parsed <= 0.0) return parsed;
+  if (mode != "auto" || parsed <= 0.0) {
+    // An explicit wider-than-16:9 choice is the player's, on Direct3D 12 too (host targets show artifacts
+    // above 1280 wide there). On emulated Vulkan every path wraps tile bases at 2048 (issue #78), so say so
+    // instead of letting black characters arrive unexplained.
+    if (parsed > widescreen::kOriginalAspect && VulkanBackend() && !NativeRendererActive()) {
+      static const bool warned = [&mode] {
+        REXLOG_WARN("WIDESCREEN {} on emulated Vulkan: render targets past EDRAM tile 2048 wrap onto tile 0 "
+                    "(black or smeared characters, issue #78); Graphics > Renderer > Native or Direct3D 12 "
+                    "avoid it",
+                    mode);
+        return true;
+      }();
+      (void)warned;
+    }
+    return parsed;
+  }
+  if (VulkanBackend()) {
+    if (widescreen::AutoWidescreenSafeVulkan(NativeRendererActive())) return parsed;
+    REXLOG_INFO("WIDESCREEN auto stays 16:9 on Vulkan without the native renderer (emulated paths wrap tile "
+                "bases at 2048, issue #78); set gow2_widescreen = \"21:9\" to try it anyway");
+    return 0.0;
+  }
   const std::string path = rex::cvar::Query<std::string>("render_target_path_d3d12");
   const std::string gpu = D3d12GpuName();
   const bool native = NativeRendererActive();
@@ -246,6 +275,7 @@ double ComputeWidescreenAspect() {
 }
 
 void PreferHostRenderTargets(double aspect) {
+  if (VulkanBackend()) return;  // the rule below only names a Direct3D 12 path
   const bool native = NativeRendererActive();
   const std::string path = rex::cvar::Query<std::string>("render_target_path_d3d12");
   const std::string gpu = D3d12GpuName();
@@ -274,7 +304,9 @@ int ComputeBackBufferHeight() {
   const bool native = NativeRendererActive();
   // WidescreenAspect may switch the render path to ROV; use that final path for this height.
   const std::string path = rex::cvar::Query<std::string>("render_target_path_d3d12");
-  const bool virtual_edram = widescreen::AutoWidescreenSafe(native, path, D3d12GpuName());
+  const bool virtual_edram = VulkanBackend()
+                                 ? widescreen::AutoWidescreenSafeVulkan(native)
+                                 : widescreen::AutoWidescreenSafe(native, path, D3d12GpuName());
   const int edram_tiles = virtual_edram ? widescreen::kVirtualEdramTiles : widescreen::kConsoleEdramTiles;
   const int height = widescreen::BackBufferHeight(aspect, base_height, edram_tiles);
   const int requested = widescreen::BackBufferHeight(aspect, base_height, widescreen::kVirtualEdramTiles);

@@ -23,6 +23,9 @@ int main() {
   Expect(!AutoWidescreenSafe(false, "rtv", "NVIDIA GeForce RTX 5080"), "explicit rtv on NVIDIA is not");
   Expect(!AutoWidescreenSafe(false, "", ""), "unknown GPU stays 16:9");
   Expect(AutoWidescreenSafe(true, "", "AMD Radeon RX 7800 XT"), "native renderer widens on AMD");
+  using rex::glue::widescreen::AutoWidescreenSafeVulkan;
+  Expect(AutoWidescreenSafeVulkan(true), "native surfaces widen on Vulkan (issue #78)");
+  Expect(!AutoWidescreenSafeVulkan(false), "emulated Vulkan stays 16:9 in auto (host and FSI wrap at 2048)");
   using rex::glue::widescreen::AutoWidescreenSwitchesToRov;
   Expect(AutoWidescreenSwitchesToRov(false, "", "AMD Radeon RX 7800 XT"), "auto on AMD switches the unset path to ROV");
   Expect(AutoWidescreenSwitchesToRov(false, "", "AMD Radeon(TM) Graphics"), "auto on a Ryzen iGPU switches too");

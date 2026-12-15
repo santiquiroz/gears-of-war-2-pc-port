@@ -38,6 +38,12 @@ inline bool AutoWidescreenSafe(bool native_renderer, const std::string& render_t
   return GpuNameHas(gpu_name, "NVIDIA") || GpuNameHas(gpu_name, "INTEL");
 }
 
+// On Vulkan only the native surfaces widen the EDRAM to 12-bit bases (gpu_native_surfaces, which the native
+// renderer turns on): the host path reads 11-bit bases and the fragment-shader-interlock path wraps at 2048
+// tiles in its shaders, its buffer being exactly one EDRAM. Issue #78: auto wide on emulated Vulkan aliased
+// targets past tile 2048 onto tile 0 (black characters at 21:9), whatever the Direct3D 12 path default is.
+inline bool AutoWidescreenSafeVulkan(bool native_renderer) { return native_renderer; }
+
 // On AMD, "auto" asks for the ROV path when the player left the render target path unset (issue #11). Measured on
 // an RX 7800 XT (2026-10-21): ROV draws the chapter 2 hospital right at 16:9 and at 1680 wide and holds the game's
 // 30 fps; with the frame rate unlocked at resolution_scale 2 it is about 19 % slower than host render targets.
