@@ -195,8 +195,9 @@ ScriptRow RowSP4_1() {
       .function = {"GearGame.GearUIScene_Base.UpdateScenePlayerState", "Function"},
       .script_size = 650,
       .checks = {
-          {0x0065, {0x4F, 0xF8, 0x2C}},
-          {0x0069, {0x16, 0x1C, 0x00, 0x00, 0x4F, 0x7A, 0x1F}},
+          {0x005D, {0x16, 0x07, 0x00, 0xBC}},
+          {0x0067, {0x2C}},
+          {0x0069, {0x16}},
       },
       .byte_edits = {
           {0x0068, 0x02, 0x04},
@@ -211,8 +212,8 @@ ScriptRow RowSP4_2() {
       .function = {"GearGame.GearUIScene_Base.OnTooManyProfilesErrorAccepted", "Function"},
       .script_size = 42,
       .checks = {
-          {0x000B, {0x16, 0x2C}},
-          {0x000E, {0x16, 0x04, 0x27}},
+          {0x000C, {0x2C}},
+          {0x000E, {0x16, 0x04}},
       },
       .byte_edits = {
           {0x000D, 0x02, 0x04},
@@ -227,8 +228,8 @@ ScriptRow RowSP4_3() {
       .function = {"GearGame.GearGameUISceneClient.OnTooManyProfilesErrorAccepted", "Function"},
       .script_size = 62,
       .checks = {
-          {0x0015, {0x16, 0x2C}},
-          {0x0018, {0x16, 0x04, 0x27}},
+          {0x0016, {0x2C}},
+          {0x0018, {0x16, 0x04}},
       },
       .byte_edits = {
           {0x0017, 0x02, 0x04},
