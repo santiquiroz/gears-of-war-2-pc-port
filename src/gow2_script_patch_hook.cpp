@@ -40,6 +40,11 @@ REXCVAR_DEFINE_INT32(gow2_coop_players, 2, "Coop",
                      "turn System Link on. Every player, host and friends, must use the same value and "
                      "the same build")
     .range(2, 255);
+REXCVAR_DEFINE_BOOL(gow2_split4, false, "Coop",
+                    "Experimental (issue #35): lift the game's two-profile split-screen limit to four "
+                    "(rows SP4-1..SP4-4), so local_users 3 and 4 can sign in. The four-player HUD "
+                    "layouts are the game's three/four-player ones; players 3 and 4 spawn through the "
+                    "local login path, not the System Link one. Applies on the next start");
 REXCVAR_DEFINE_BOOL(gow2_coop_marcus_clones, false, "Coop",
                     "Debug (row D-1): players 3+ spawn as Marcus clones instead of Ben Carmine or a "
                     "RedShirt. Breaks Kismet's hero lookups; for network bring-up only");
@@ -346,6 +351,12 @@ void ApplyStartupScriptPatches(PPCContext& ctx, uint8_t* base) {
   std::vector<script_patch::StackEntry> stack;
   const GroupResult client = ApplyCoopClient(base, alloc, stack);
   PublishWireHash(client);
+  if (REXCVAR_GET(gow2_split4)) {
+    // Local UI only (menus and player sync): like the request groups it stays out of the wire hash.
+    std::vector<script_patch::StackEntry> unused;
+    ApplyAndLogGroup(base, script_patch::Split4Group(), 4, alloc,
+                     "split-screen stays at two players", unused);
+  }
   if (players < kFirstCoopCount || players > kLastCoopCount) {
     REXLOG_INFO("SCRIPTPATCH coop: off (gow2_coop_players={})", players);
     return;

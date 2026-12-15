@@ -253,7 +253,7 @@ void TestCounts() {
   Expect(CountTab(options::Tab::kGraphics) == 63, "graphics has 63 rows including frame generation, keep original menus, the graphics API, renderer, draw source, anti-aliasing, quality heading, preset, render scale, 24 settings, texture pack, its folder, the pack builder, five neural filter rows and three preloading controls");
   Expect(CountTab(options::Tab::kControls) == 16, "controls has 16 rows (controller buttons page and gyro aiming added)");
   Expect(CountTab(options::Tab::kTouch) == 6, "touch has 6 rows");
-  Expect(CountTab(options::Tab::kMultiplayer) == 17, "multiplayer has 17 rows including friendly fire, Go to player 1 and its key and controller rows, and players 3+ dying ends the game");
+  Expect(CountTab(options::Tab::kMultiplayer) == 18, "multiplayer has 18 rows including friendly fire, Go to player 1 and its key and controller rows, players 3+ dying ends the game and the four-player split-screen toggle");
   Expect(CountTab(options::Tab::kSaves) == 6, "saves has 6 rows including all chapters unlocked");
   Expect(CountTab(options::Tab::kAudio) == 3, "audio has 3 rows");
   Expect(CountTab(options::Tab::kSystem) == 22, "system has 22 rows including update installation, skip intro videos, the loading screen hold, the skip hint, show options at start and F12 screenshots");
@@ -383,8 +383,13 @@ void TestSplitScreenRows() {
   if (players) {
     Expect(players->kind == options::Kind::kChoice && players->apply == options::Apply::kRestart,
            "split-screen players is a restart choice");
-    Expect(players->choices.size() == 2 && players->choices.front().value == "1" &&
-               players->choices.back().value == "2", "split-screen players offers 1 and 2, the game's limit");
+    Expect(players->choices.size() == 4 && players->choices.front().value == "1" &&
+               players->choices.back().value == "4",
+           "split-screen players offers 1 to 4 (3 and 4 need the four-player toggle, issue #35)");
+    const auto* split4 = options::FindSetting("gow2_split4");
+    Expect(split4 != nullptr && split4->kind == options::Kind::kToggle &&
+               split4->apply == options::Apply::kRestart,
+           "four-player split-screen is a restart toggle");
   }
   const auto* keyboard = options::FindSetting("input_pad_first_user");
   Expect(keyboard != nullptr, "keyboard is player 1 row exists");

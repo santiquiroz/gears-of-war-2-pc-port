@@ -154,7 +154,30 @@ ROWS = {
         checks=SUGGEST_CHECKS,
         operands=(Operand(0x63, MARCUS), Operand(0x80, DOM), Operand(0x8C, SUGGEST_RETURN)),
         operand_edits=(OperandEdit(0x86, COG_GEAR, MARCUS),)),
+    # Split-screen four players (issue #35): the two-profile limits in the UI scenes and the
+    # SynchronizePlayers default. Each limit is an IntConstByte (0x2C + value byte) in the bytecode.
+    "SP4-1": ScriptRow("SP4-1", "NumActiveProfiles > 2  ->  > 4 (TwoPlayersOnly box never shows)",
+        Ref("GearGame.GearUIScene_Base.UpdateScenePlayerState", "Function"), 650,
+        checks=(Check(0x65, b"\x4F\xF8\x2C"), Check(0x69, b"\x16\x1C\x00\x00\x4F\x7A\x1F")),
+        byte_edits=(ByteEdit(0x68, 0x02, 4),)),
+    "SP4-2": ScriptRow("SP4-2", "GetLoggedInPlayerCount() <= 2  ->  <= 4 (accept handler lets the box close)",
+        Ref("GearGame.GearUIScene_Base.OnTooManyProfilesErrorAccepted", "Function"), 42,
+        checks=(Check(0x0B, b"\x16\x2C"), Check(0x0E, b"\x16\x04\x27")),
+        byte_edits=(ByteEdit(0x0D, 0x02, 4),)),
+    "SP4-3": ScriptRow("SP4-3", "GetLoggedInPlayerCount() <= 2  ->  <= 4 (client accept handler)",
+        Ref("GearGame.GearGameUISceneClient.OnTooManyProfilesErrorAccepted", "Function"), 62,
+        checks=(Check(0x15, b"\x16\x2C"), Check(0x18, b"\x16\x04\x27")),
+        byte_edits=(ByteEdit(0x17, 0x02, 4),)),
+    "SP4-4": ScriptRow("SP4-4", "SynchronizePlayers default MaxPlayersAllowed = 2  ->  4",
+        Ref("GearGame.GearGameUISceneClient.SynchronizePlayers", "Function"), 611,
+        checks=(Check(0x00, b"\x49\x00\x03\x2C"), Check(0x05, b"\x15\x49\x00")),
+        byte_edits=(ByteEdit(0x04, 0x02, 4),)),
 }
+
+def split4_rows():
+    # Rows of the "split4" group (issue #35), behind gow2_split4.
+    return [ROWS[k] for k in ("SP4-1", "SP4-2", "SP4-3", "SP4-4")]
+
 
 def coop_stage1_rows(marcus_clones=False):
     # Rows of the "coop" group in C++ order: scripts first, then defaults.
@@ -393,7 +416,7 @@ def group_lines(plan):
     return lines
 
 
-ROW_ORDER = ("S1-1", "S1-2", "S1-3", "S1-4", "S1-5", "S1-6", "D-1")
+ROW_ORDER = ("S1-1", "S1-2", "S1-3", "S1-4", "S1-5", "S1-6", "D-1", "SP4-1", "SP4-2", "SP4-3", "SP4-4")
 
 
 def _ref_cpp(ref):
@@ -521,6 +544,13 @@ def render_cpp():
         '      .name = "coop",',
         "      .scripts = {RowS1_1(), marcus_clones ? RowD_1() : RowS1_2(), RowS1_3(), RowS1_5(), RowS1_6()},",
         "      .defaults = {RowS1_4()},",
+        "  };",
+        "}",
+        "",
+        "PatchGroup Split4Group() {",
+        "  return {",
+        '      .name = "split4",',
+        "      .scripts = {RowSP4_1(), RowSP4_2(), RowSP4_3(), RowSP4_4()},",
         "  };",
         "}",
         "",
@@ -667,7 +697,7 @@ def _check_default_row(model, entry):
     return True
 
 
-GROUP_TITLES = ("coop", "coop with D-1 (gow2_coop_marcus_clones), its other rows as above")
+GROUP_TITLES = ("coop", "coop with D-1 (gow2_coop_marcus_clones), its other rows as above", "split4 (gow2_split4)")
 
 
 def check_package(pkg_dir, players):
@@ -683,7 +713,8 @@ def check_package(pkg_dir, players):
         return 1
     try:
         plans = [plan_group(model, coop_stage1_rows(False), players),
-                 plan_group(model, coop_stage1_rows(True), players)]
+                 plan_group(model, coop_stage1_rows(True), players),
+                 plan_group(model, split4_rows(), 4)]
     except PatchSkip as e:
         print(f"SKIP {e.row}: {e.reason}")
         return 1
