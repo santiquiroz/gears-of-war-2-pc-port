@@ -1,0 +1,23 @@
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index f53590c..7330432 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -6477,7 +6477,7 @@ void VulkanRenderTargetCache::WriteResolveToTextures(const draw_util::ResolveInf
+   uint32_t dump_row_length_used;
+   uint32_t dump_rows;
+   uint32_t dump_pitch;
+-  resolve_info.GetCopyEdramTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
++  GetResolveCopyEdramTileSpan(resolve_info, dump_base, dump_row_length_used, dump_rows, dump_pitch);
+   GetResolveCopyRectanglesToDump(dump_base, dump_row_length_used, dump_rows, dump_pitch,
+                                  dump_rectangles_);
+   if (dump_rectangles_.empty()) {
+@@ -6512,7 +6512,8 @@ void VulkanRenderTargetCache::WriteResolveToTextures(const draw_util::ResolveInf
+   // The resolve origin in the render target: the resolve EDRAM base tile relative to the render
+   // target's, laid out with the same pitch, plus the offset within that tile.
+   const uint32_t rt_pitch_tiles = rt_key.GetPitchTiles();
+-  const uint32_t resolve_base_tiles = edram_info.base_tiles;
++  // With gpu_native_surfaces, 12-bit like the render target key's base.
++  const uint32_t resolve_base_tiles = GetResolveCopyEdramBaseTiles(resolve_info);
+   if (!rt_pitch_tiles || rt_pitch_tiles != edram_info.pitch_tiles ||
+       resolve_base_tiles < rt_key.base_tiles) {
+     fallback(NativeResolveFallback::kSourcePlacement);

@@ -1,0 +1,45 @@
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+index 7dce8e0..ee6534e 100644
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -80,6 +80,14 @@ REXCVAR_DEFINE_INT32(resolution_scale, 1, "GPU",
+ REXCVAR_DEFINE_BOOL(pre_mask_resolve_l2_block, true, "GPU",
+                     "Pre-mask scaled resolve L2 blocks to the write range before iterating");
+ 
++REXCVAR_DEFINE_BOOL(texture_scaled_resolve_trace, false, "GPU",
++                    "Log once per format the large textures that stay unscaled at a draw "
++                    "resolution scale above 1, and which of the scaled-resolve conditions "
++                    "(tiled, supported format, range marked resolved) each one failed "
++                    "(issue #31: distant aliasing that may come from a post-process target "
++                    "whose sampled texture never scales)")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++
+ // DEFINE_int32(
+ //     draw_resolution_scale_x, 1,
+ //     "Integer pixel width scale used for scaling the rendering resolution "
+@@ -1057,6 +1065,25 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+     }
+   }
+ 
++  if (REXCVAR_GET(texture_scaled_resolve_trace) && IsDrawResolutionScaled() &&
++      !key.scaled_resolve && key.GetWidth() >= 640 && key.GetHeight() >= 360) {
++    const bool supported = IsScaledResolveSupportedForFormat(key);
++    const uint64_t combo =
++        (uint64_t(key.format) << 2) | (uint64_t(key.tiled) << 1) | uint64_t(supported);
++    static uint64_t seen_combos[256] = {};
++    static uint32_t seen_count = 0;
++    bool seen = false;
++    for (uint32_t i = 0; i < seen_count; ++i) {
++      seen = seen || seen_combos[i] == combo;
++    }
++    if (!seen && seen_count < 256) {
++      seen_combos[seen_count++] = combo;
++      REXGPU_INFO("SCALEDRESOLVETRACE unscaled format={} tiled={} supported={} {}x{} pitch={}",
++                  uint32_t(key.format), uint32_t(key.tiled), supported, key.GetWidth(),
++                  key.GetHeight(), uint32_t(key.pitch));
++    }
++  }
++
+   auto get_host_extent = [this, &key](uint32_t& host_width_out, uint32_t& host_height_out,
+                                       uint32_t& host_depth_or_array_size_out) {
+     host_width_out = key.GetWidth();

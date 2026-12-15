@@ -18,9 +18,13 @@ numbers refer to that tree (`out\sdk-build\rexglue-sdk` after `scripts\build-sdk
   still passes through a model of the Xbox 360 GPU (its command stream, registers and formats), and
   every shader is Xbox 360 GPU code translated to DXIL or SPIR-V, carrying extra work to behave like
   that GPU.
-- **Most of the old emulation overhead is already gone.** The native renderer (0.3.0, 0.3.4) keeps the
-  game's render targets as host textures, writes resolves straight into textures, and takes each draw
-  from the game's Direct3D calls instead of the console's command stream.
+- **Most of the old emulation overhead is already gone, but the GPU path is still a Xenos model.**
+  The native renderer (0.3.0) keeps the game's render targets as host textures and, for eligible
+  resolves, writes the reading textures straight from the host target after the console-style
+  guest-memory resolve has run. Where the native front end is on (non-Mali Android by default), each
+  draw's state is snapshotted from the game's Direct3D calls — but the command processor still turns
+  that snapshot back into console registers and issues the draw, so no path today draws without the
+  command processor, and shaders are still translated at run time on every path.
 - **The biggest single cost on PC was the native front end, and 0.3.8 turns it off there.** Turned on by
   default in 0.3.3, it snapshots the game's Direct3D state for every draw while the command processor
   still reads the console's command stream, so today it adds work instead of replacing it: 151 fps with it,
@@ -191,7 +195,7 @@ Gain ÷ effort, with the platform each one helps. "Status" says what is done.
 | 8 | **Vulkan descriptor sets written only when they change** | Android, PC Vulkan | medium CPU | medium | texture sets: SDK 0082 (`vulkan_reuse_texture_descriptors`, on by default on Android only). A draw keeps the stage's texture set when it binds the same image views and samplers as the set written last in the frame; a counter of destroyed views and samplers stops a recycled handle from passing as the same. Validation layers clean, pictures unchanged. RX 7800 XT, Vulkan, hospital at 720p internal: 52 % of the texture set writes skipped, frame rate unchanged (192 and 186 fps on, 200 and 188 off, ABAB). S25 Ultra: 53 % of the sets kept in chapter 2; its cost per frame there is not measured yet |
 | 9 | **Smaller constant uploads** for shaders with dynamic indexing | both | medium CPU and bus | medium | planned |
 | 10 | **Skip the guest-memory resolve** when every reader was written natively (keep the guest copy stale until something reads it) | both | 1-2 GPU passes and a copy per resolve | medium-high, coherency risk | planned |
-| 11 | **Shaders translated ahead of time** (with @NeloRojo's XenosRecomp pipeline, #22) and a pipeline warm-up from the game's own cache on first start | both | no stutters the first time an effect appears; no Vulkan translation on the command thread | medium | in discussion (#22) |
+| 11 | **Shaders translated ahead of time** (with @NeloRojo's XenosRecomp pipeline, #22) and a pipeline warm-up from the game's own cache on first start | both | no stutters the first time an effect appears; no Vulkan translation on the command thread | medium | in discussion (#22). The driver-pipeline half is done on every platform: D3D12 keeps an `ID3D12PipelineLibrary` (0027), and Vulkan now keeps `<title>.vkpc` on Windows and Linux too (0113; verified on an RX 7800 XT: created 23 MB on the first Vulkan run, loaded `ok` on the second, same picture). What remains is translating the guest shaders ahead of time instead of at run time |
 | 12 | **Heat-aware frame rate on Android**: keep the game's 30 fps cap by default and lower the internal resolution when Android reports little thermal headroom (ADPF), instead of racing to 50 fps and throttling | Android | a steadier warm frame rate | medium | idea |
 | 13 | **Idle command thread waits instead of yielding** (500 yields before each wait) | Android | CPU power, heat | low | measured, no gain: `gpu_worker_spin_us` (Android) polls for a set time instead; 50 µs changed neither CPU use nor the frame rate at the thermal cap on the S25 Ultra |
 | 14 | **Occlusion queries without GPU drains on PC**: read each result when the GPU has it, or a frame late | PC | none measurable in the hospital (on and off inside the spread); profile a scene with more queries first | medium | parked |
@@ -202,6 +206,8 @@ Gain ÷ effort, with the platform each one helps. "Status" says what is done.
 | 19 | **The game's wait for the GPU command thread sleeps instead of spinning**: the render thread polls the ring buffer's read pointer (`sub_8298C2A0` through `sub_82977688`), and the command processor writes that pointer back only after it has run every queued packet, so on the phone the thread spins about a whole core (96 %) while the GPU command thread itself uses about 57 % of one. Write the read pointer back as packets complete and let the poll sleep on an event the command processor signals | Android, Steam Deck | CPU power and heat (about one core) | medium | 0.4.4, off by default: `gow2_gpu_wait_sleep_us` frees about half a core on the phone but costs about 7 % of the frames per GPU GHz (section 2), and SDK 0088 (`gpu_read_pointer_writeback_blocks`) changed nothing next to the spin (section 6); the two together are not measured yet. A `sched_yield` per poll changed nothing, since no other thread wanted the core |
 | 20 | **Write watches before the protection check on Linux and Android**: a guest write to a page the GPU caches went through `QueryProtect`, which reads `/proc/self/maps`, before the write watches claimed it | Linux, Android | 15.6 % of the render thread's cycles on the phone in 0.4.3 | low | SDK 0086 (0.4.4); the frame rate not measured on its own |
 | 21 | **No allocation or cvar lookup per draw on the GPU command thread**: `IsReadbackMemexportEnabled` looked its cvar up by name on every draw (2.6 % of that thread on the phone) and `SharedMemory::RequestRanges` built a vector per request | all | a few % of the GPU command thread | low | SDK 0087 (0.4.4); not measured on its own |
+
+Issue [#31](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/31) (distant aliasing/fizzle at high internal resolution), investigated 2026-12-15: render targets always scale with the draw resolution, and a post-process target the game draws at half resolution (640x360 by design) is host 1280x720 at scale 2 - the same ratio as at scale 1, so that part is not a cap. The sampled result of a resolve only scales when the texture is tiled, its format has a scaled load shader and its range was marked resolved. The new `texture_scaled_resolve_trace` cvar (0116) logs which large textures stay unscaled and why; on the RX 7800 XT in chapter 2 at scale 2 the only unscaled entries were ordinary DXT textures (never resolve targets) and one linear 8-bit 1280x720 mask, so no colour post-process texture is being left behind by a missing format in the hospital scene. If the fizzle is relative-smoothness-identical at scale 1 and 2, it is the game's own half-resolution effects, and the fix would be a guest patch like `gow2_dof_upscaling_fix`, not the SDK.
 
 Before each change: profile it in the scene it targets. The first numbers to take are the command
 processor's time per draw stage at 4,300 draws (PC), the reason each of the 26 Android passes ends
@@ -214,7 +220,7 @@ So nobody tries them again without a new reason:
 
 | Change | Result |
 |---|---|
-| Skip every EDRAM ownership copy (`tools/native/experiment-edram-transfers.patch`) | 99 to 152 fps, but a black picture: the game needs some of them; the native renderer keeps only those |
+| Skip every EDRAM ownership copy (`tools/native/experiment-edram-transfers.patch`) | 99 to 152 fps, but a black picture: the game needs some of them. The native renderer keeps the ones it needs; on PC it currently keeps them all (`gpu_native_keep_transfers = "all"`, measured cost-free in the chapter 5 cinematic — see [NATIVE_RENDERER_PHASE2.md](NATIVE_RENDERER_PHASE2.md)) |
 | Index buffers copied on the CPU (0037), host-visible guest memory (0038) | No sustained gain on the S25; out of the series ([NATIVE_RENDERER_PHASE1.md](NATIVE_RENDERER_PHASE1.md)) |
 | Four pipeline creation threads instead of the default | No effect |
 | Half scene resolution on the phone (`ScreenPercentage` 50) | About 25 % less GPU work for 75 % fewer pixels, and a very blurry picture |
