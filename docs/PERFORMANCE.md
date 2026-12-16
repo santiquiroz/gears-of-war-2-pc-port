@@ -245,10 +245,14 @@ full-screen rectangle overwrites them, and vblank pacing options. Measured there
 Proving Ground, Linux, RTX 4090 Laptop, emulated renderer at 720p): 50.6 to 154.3 fps. Our tree
 already has the cousins of some of these (0070 bulk register writes, measured inside the spread on
 PC; 0082 texture descriptor reuse on Vulkan; 0054 whole-block uploads), but not the async submission
-thread, the hot-page comparison or the transfer skip. Not ported yet: each needs an A/B on this
-port's Vulkan path in a CPU-bound scene (hospital at 720p internal) with the per-stage timings, on a
-free GPU - the async submission thread in particular changes thread lifetimes around every queue
-submission. The CrownPark fork's pipeline-state cache is implemented here as 0119 (64-entry MRU in
+thread, the hot-page comparison or the transfer skip. Portability measured 2026-12-15 against the
+fork tree: async submission is a `SubmissionThread` plus a `QueueOrdering` interface in the Vulkan
+device layer and a submit-path refactor (shared objects with 0025/0027/0113 territory); hot pages
+come with upload windows and relaxed submissions in a ~430-line larger `shared_memory.cpp` that
+overlaps 0054/0086/0101. Neither is a contained patch, and neither has an A/B here yet (the hospital
+Vulkan scene is GPU-bound; the upload-heavy moments are loads). Not ported yet: each needs that A/B
+on a free GPU first - the async submission thread in particular changes thread lifetimes around
+every queue submission. The CrownPark fork's pipeline-state cache is implemented here as 0119 (64-entry MRU in
 Vulkan `ConfigurePipeline`, exact-equality key over the shader hashes/modifications, the primitive
 fields, normalized depth/color, the render pass key and the three registers
 `GetCurrentStateDescription` reads); its gain still wants the same A/B. Their texture-fetch
