@@ -117,3 +117,30 @@ escritor del bit `0x80` en el código del juego (búsqueda de stores a `+10940` 
 `128|0x80` cerca: ninguno): en Gears 3 el host pone el flag igual que este spike. Siguiente
 paso: identificar con Ghidra el emisor de fences y el camino de Present de esta build
 concreta, o muestrear dónde se bloquea el hilo con un volcado de pila en vivo.
+
+## El emisor de fences, identificado (2026-12-15, iteraciones 3-5)
+
+Muestreando la pila del hilo bloqueado (watchdog del spike + tabla de mapeo RIP→función),
+el hilo está dentro de `sub_8298B2C8`: la espera de fence que llama `sub_8298B380` (su único
+llamante) en dos sitios. `B2C8` sondea el contador de compleción `*(device+10896)+4`
+contra el serial objetivo con esperas temporizadas (`sub_82977688`); el emisor es `B380`,
+que inserta el serial en `device+14916/14924` y espera cruzando por `B2C8`. Con el bit
+`0x80` puesto, `sub_8298C1A0` salta el submit y la espera `C2A0`, pero `B380` sigue
+esperando en `B2C8` porque nadie ejecuta el paquete de fence que mueve el contador.
+
+**Puente de fences**: enganchar `B2C8` para que, con el modo directo activo, drene la cola
+directa (SDK 0120) y vuelva al instante es el contrato completo del lado guest: el juego se
+cree la fence porque los draws encolados ya se emitieron en orden. Engancharlo al principio
+(boot) rompía las esperas síncronas de carga (el guest reutilizaba recursos con el CP aún
+leyendo el anillo); la forma que funciona es aplicar la puerta del lado CP solo tras un
+toggle en runtime ya en gameplay (el cvar `gow2_direct_draws` con transición off→on tras
+300 ticks), dejando que el anillo siga llevando resolves/estados/interrupciones/swap.
+
+**Estado medido**: con la puerta aplicada en gameplay (capítulo 2), la escena se renderiza
+correcta por la cola directa (capturas antes/después animadas y coherentes), pero el
+híbrido anillo+cola rinde muy por debajo del camino por paquetes (~1.5 fps tras minutos de
+presión de cola en la última prueba: el coste de aplicar snapshots + ejecutar el resto del
+anillo satura el hilo del CP). El ejecutor directo completo estilo squarehole (sin anillo,
+capturando también resolves e interrupciones en orden de API) es el paso que falta para
+que esto sea una ruta recomendable; hoy queda tras el cvar experimental, apagado por
+defecto, con esta evidencia en vez de una afirmación.

@@ -13,6 +13,17 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <thread>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+#include <algorithm>
+#include <vector>
+#if defined(_WIN32)
+#include <windows.h>
+#include <dbghelp.h>
+#include <tlhelp32.h>
+#endif
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +44,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc.h>
+#include <rex/ppc/func.h>
 
 #include "gow2_engine_tick.h"
 #include "gow2_guest.h"
@@ -44,13 +56,12 @@ REXCVAR_DEFINE_STRING(gow2_native_frontend, "auto", "Display",
 REXCVAR_DEFINE_BOOL(gow2_native_frontend_suppress, true, "Display",
                     "Native frontend: turn the library's state, constant and shader packets of each rewritten "
                     "draw into NOPs, so they reach the GPU only from the snapshot. Read once at start.");
-REXCVAR_DEFINE_INT32(gow2_gpu_less_spike_mask, 0, "Testing",
-                     "GPU-less spike (docs/NATIVE_RENDERER_GPULESS_STUDY.md): OR this mask into the device "
-                     "flags byte at +10940 once, after the first captured draw. 0 is off; suggested first "
-                     "values 128 (submit gate) and 129 (submit + draw gates). Experiment only: with the "
-                     "submit gate on, the picture freezes on the last submitted frame while the guest "
-                     "keeps running, if the mode is what the study thinks it is")
-    .range(0, 255);
+REXCVAR_DEFINE_BOOL(gow2_direct_draws, false, "Testing",
+                     "Experimental direct executor (docs/NATIVE_RENDERER_GPULESS_STUDY.md, SDK 0120): the "
+                     "guest stops submitting PM4 packets (device flags byte +10940 bit 0x80), draws captured "
+                     "by the native frontend are queued straight to the command processor, swaps are queued "
+                     "from the Swap hook, and fence waits flush the queue before completing. Needs the native "
+                     "frontend on. Off keeps the packet path.");
 REXCVAR_DEFINE_BOOL(gow2_native_frontend_timing, false, "Testing",
                     "Native frontend: time the hook work on the game's render thread (snapshots and packet walk "
                     "after each draw call, constant mirror) and log it with the NATIVEFRONT game line.");
@@ -65,6 +76,56 @@ using rex::glue::guest::LoadU32;
 using rex::glue::guest::LoadU8;
 using rex::glue::guest::StoreU32;
 using rex::glue::guest::StoreU8;
+// Spike diagnostics: shared counters the watchdog thread snapshots (see below).
+inline std::atomic<uint64_t> g_spike_calls_bf40{0};
+inline std::atomic<uint64_t> g_spike_calls_de88{0};
+inline std::atomic<uint64_t> g_spike_calls_e2e0{0};
+inline std::atomic<uint64_t> g_spike_calls_d430{0};
+inline std::atomic<uint64_t> g_spike_calls_c2a0{0};
+inline std::atomic<uint32_t> g_spike_render_thread{0};
+inline std::atomic<bool> g_direct_gate_applied{false};
+inline std::atomic<uint64_t> g_direct_ticks{0};
+inline std::atomic<bool> g_direct_swap_queued{false};
+inline std::atomic<uint32_t> g_direct_last_device{0};
+void DirectGateTick(const PPCContext&, uint8_t*) {
+  g_direct_ticks.fetch_add(1, std::memory_order_relaxed);
+}
+[[maybe_unused]] const bool kDirectGateTickRegistered = (AddEngineTickListener(&DirectGateTick), true);
+
+// Direct-draw exports from rexgpu-xenos (SDK 0120), resolved lazily once the GPU plugin is loaded.
+using PFN_Gow2DirectQueueSnapshot = int32_t (*)(const void*, uint32_t);
+using PFN_Gow2DirectQueueSwap = int32_t (*)(uint32_t, uint32_t, uint32_t);
+using PFN_Gow2DirectFlush = uint64_t (*)();
+PFN_Gow2DirectQueueSnapshot g_direct_queue_snapshot = nullptr;
+PFN_Gow2DirectQueueSwap g_direct_queue_swap = nullptr;
+PFN_Gow2DirectFlush g_direct_flush = nullptr;
+using PFN_Gow2DirectSetGate = void (*)(int32_t);
+PFN_Gow2DirectSetGate g_direct_set_gate = nullptr;
+bool g_direct_resolved = false;
+void ResolveDirectExports() {
+  if (g_direct_resolved) return;
+  g_direct_resolved = true;
+auto sym = [](const char* name) -> void* {
+#if defined(_WIN32)
+    static HMODULE mod = GetModuleHandleA("rexgpu-xenos.dll");
+#else
+    static void* mod = RTLD_DEFAULT;
+#endif
+    if (!mod) return nullptr;
+#if defined(_WIN32)
+    return reinterpret_cast<void*>(GetProcAddress(mod, name));
+#else
+    return dlsym(mod, name);
+#endif
+  };
+  g_direct_queue_snapshot = reinterpret_cast<PFN_Gow2DirectQueueSnapshot>(sym("Gow2DirectQueueSnapshot"));
+  g_direct_queue_swap = reinterpret_cast<PFN_Gow2DirectQueueSwap>(sym("Gow2DirectQueueSwap"));
+  g_direct_flush = reinterpret_cast<PFN_Gow2DirectFlush>(sym("Gow2DirectFlush"));
+  g_direct_set_gate = reinterpret_cast<PFN_Gow2DirectSetGate>(sym("Gow2DirectSetGate"));
+  REXLOG_INFO("GPULESS direct exports: snapshot={} swap={} flush={}", g_direct_queue_snapshot != nullptr,
+              g_direct_queue_swap != nullptr, g_direct_flush != nullptr);
+}
+
 
 constexpr uint32_t kFramesPerReport = 300;
 constexpr uint32_t kBlocks = 128;          // 0x4000-0x47FF: 2048 dwords
@@ -378,23 +439,126 @@ void FoldAluWritesLocked(std::span<const RegisterWrite> writes) {
 // so this call's packets are the dwords before + 4 through write. Every DRAW_INDX / DRAW_INDX_2 among them becomes a
 // marker, each with the state as of its own segment (the packets since the previous draw); packets after the last
 // draw (sub_82980210 and sub_8297FD30 restore state and bin masks, Clear the scissor) stay in place.
+
+// GPU-less spike diagnostic: when the emit counters freeze, sample the guest render thread's stack and
+// resolve each frame to its guest function through the codegen mapping table (sorted by host entry, so
+// the predecessor is the containing function). dbghelp is loaded at run time like in the crash watch.
+#if defined(_WIN32)
+void SampleThreadStackBb(uint32_t tid, const char* label) {
+  if (!tid) return;
+  using PFN_StackWalk64 = BOOL(WINAPI*)(DWORD, HANDLE, HANDLE, LPSTACKFRAME64, PCONTEXT,
+                                         PREAD_PROCESS_MEMORY_ROUTINE64,
+                                         PFUNCTION_TABLE_ACCESS_ROUTINE64, PGET_MODULE_BASE_ROUTINE64,
+                                         PTRANSLATE_ADDRESS_ROUTINE64);
+  using PFN_SymFunctionTableAccess64 = PVOID(WINAPI*)(HANDLE, DWORD64);
+  using PFN_SymGetModuleBase64 = DWORD64(WINAPI*)(HANDLE, DWORD64);
+  using PFN_SymInitialize = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+  static HMODULE dbghelp = LoadLibraryA("dbghelp.dll");
+  if (!dbghelp) return;
+  auto sym_initialize = reinterpret_cast<PFN_SymInitialize>(GetProcAddress(dbghelp, "SymInitialize"));
+  auto stack_walk = reinterpret_cast<PFN_StackWalk64>(GetProcAddress(dbghelp, "StackWalk64"));
+  auto sym_function_table = reinterpret_cast<PFN_SymFunctionTableAccess64>(
+      GetProcAddress(dbghelp, "SymFunctionTableAccess64"));
+  auto sym_module_base =
+      reinterpret_cast<PFN_SymGetModuleBase64>(GetProcAddress(dbghelp, "SymGetModuleBase64"));
+  if (!stack_walk || !sym_function_table || !sym_module_base) return;
+  HANDLE process = GetCurrentProcess();
+  if (sym_initialize) sym_initialize(process, nullptr, FALSE);
+  static const std::vector<const PPCFuncMapping*> sorted = [] {
+    std::vector<const PPCFuncMapping*> entries;
+    for (const PPCFuncMapping* m = PPCFuncMappings; m->host; ++m) entries.push_back(m);
+    std::sort(entries.begin(), entries.end(),
+              [](const PPCFuncMapping* a, const PPCFuncMapping* b) { return a->host < b->host; });
+    return entries;
+  }();
+
+  HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
+                             tid);
+  if (!thread) {
+    REXLOG_INFO("GPULESS spike: stack sample open thread failed ({})", GetLastError());
+    return;
+  }
+  if (SuspendThread(thread) == static_cast<DWORD>(-1)) {
+    REXLOG_INFO("GPULESS spike: stack sample suspend failed ({})", GetLastError());
+    CloseHandle(thread);
+    return;
+  }
+  CONTEXT context{};
+  context.ContextFlags = CONTEXT_FULL;
+  if (!GetThreadContext(thread, &context)) {
+    REXLOG_INFO("GPULESS spike: stack sample context failed ({})", GetLastError());
+    ResumeThread(thread);
+    CloseHandle(thread);
+    return;
+  }
+  REXLOG_INFO("GPULESS spike: stack sample [{}] rip={:016X} rsp={:016X}", label, context.Rip, context.Rsp);
+  STACKFRAME64 frame{};
+  frame.AddrPC.Mode = AddrModeFlat;
+  frame.AddrPC.Offset = context.Rip;
+  frame.AddrStack.Mode = AddrModeFlat;
+  frame.AddrStack.Offset = context.Rsp;
+  frame.AddrFrame.Mode = AddrModeFlat;
+  frame.AddrFrame.Offset = context.Rbp;
+  for (int i = 0; i < 24; ++i) {
+    if (!stack_walk(IMAGE_FILE_MACHINE_AMD64, process, thread, &frame, &context, nullptr,
+                    sym_function_table, sym_module_base, nullptr)) {
+      break;
+    }
+    const uint64_t addr = frame.AddrPC.Offset;
+    if (!addr) break;
+    size_t guest = 0;
+    for (const PPCFuncMapping* m : sorted) {
+      if (reinterpret_cast<uint64_t>(m->host) <= addr) {
+        guest = m->guest;
+      } else {
+        break;
+      }
+    }
+    REXLOG_INFO("GPULESS spike: [{}] frame {} host={:016X} guest={:08X}", label, i, addr, guest);
+  }
+  ResumeThread(thread);
+  CloseHandle(thread);
+}
+
+void SampleRenderStackBb() {
+  SampleThreadStackBb(g_spike_render_thread.load(std::memory_order_relaxed), "render");
+}
+
+void SampleAllThreadsBb() {
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return;
+  THREADENTRY32 entry{};
+  entry.dwSize = sizeof(entry);
+  const uint32_t self = GetCurrentProcessId();
+  int sampled = 0;
+  if (Thread32First(snapshot, &entry)) {
+    do {
+      if (entry.th32OwnerProcessID == self && entry.th32ThreadID != GetCurrentThreadId() &&
+          sampled < 12) {
+        char label[32];
+        std::snprintf(label, sizeof(label), "tid-%u", entry.th32ThreadID);
+        SampleThreadStackBb(entry.th32ThreadID, label);
+        ++sampled;
+      }
+    } while (Thread32Next(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+}
+
+#else
+void SampleRenderStackBb() {}
+void SampleAllThreadsBb() {}
+#endif
+
 void OnDrawUntimed(uint8_t* base, uint32_t device, uint32_t before, DrawFunction function, bool shaders,
                    uint32_t after_offset) {
+#if defined(_WIN32)
+  g_spike_render_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+#endif
   const uint32_t write = LoadU32(base, device + after_offset);
   if (write == before) return;  // nothing emitted (Clear with no flags left)
-  // GPU-less spike (docs/NATIVE_RENDERER_GPULESS_STUDY.md): once only, OR the requested mask into the
-  // device flags byte at +10940. The submit helper (sub_8298C1A0) and the draw emitters gate their ring
-  // writes on bits of this byte; which combination is the XDK no-GPU mode is exactly what the spike tests.
-  static std::atomic<bool> spike_applied{false};
-  {
-    const int32_t mask = REXCVAR_GET(gow2_gpu_less_spike_mask);
-    if (mask != 0 && !spike_applied.exchange(true)) {
-      const uint8_t before_byte = LoadU8(base, device + 10940);
-      StoreU8(base, device + 10940, uint8_t(before_byte | mask));
-      REXLOG_INFO("GPULESS spike: device+10940 {:02X} -> {:02X} (mask {:02X})",
-                  before_byte, uint8_t(before_byte | mask), uint8_t(mask));
-    }
-  }
+  // GPU-less direct mode: remember the device for the late gate application in the B2C8 hook.
+  g_direct_last_device.store(device, std::memory_order_relaxed);
   // write < before: the ring wrapped (sub_8298C1A0) during the call.
   if (write < before || (write - before) / 4 > kMaxSuppressDwords + 64) {
     g_ring_moved.fetch_add(1, std::memory_order_relaxed);
@@ -510,6 +674,18 @@ void OnDrawUntimed(uint8_t* base, uint32_t device, uint32_t before, DrawFunction
     ReadDwords(base, header + 4, snapshot->draw_words, draw.payload);
     snapshot->draw_opcode = draw.opcode;
     snapshot->draw_word_count = draw.payload;
+
+    // GPU-less direct mode: hand this finalized snapshot to the command processor queue (SDK 0120).
+    // The ring marker below still gets written and simply never submitted while the gate is on; the
+    // queue copy is the draw the direct executor issues on the CP thread. (Pushing the thread_local
+    // template earlier in this call would send opcode 0 - the per-draw fields are only set here.)
+    if (REXCVAR_GET(gow2_direct_draws) && g_direct_gate_applied.load(std::memory_order_relaxed)) {
+      ResolveDirectExports();
+      if (g_direct_queue_snapshot && !g_direct_queue_snapshot(snapshot, uint32_t(sizeof(NativeDrawSnapshot)))) {
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true)) REXLOG_WARN("GPULESS direct: snapshot queue rejected a capture");
+      }
+    }
 
     const uint32_t segment = header - 4 * uint32_t(region.size());
     const uint64_t pointer = uint64_t(reinterpret_cast<uintptr_t>(snapshot));
@@ -683,7 +859,12 @@ REX_HOOK_RAW(sub_82981ED8) {
 REX_EXTERN(__imp__sub_8298C1A0);
 REX_HOOK_RAW(sub_8298C1A0) {
   ++rex::glue::native_frontend::g_ring_kicks;
+  const uint32_t spike_device = ctx.r3.u32;  // the original returns dev+48 in r3 on some paths
   __imp__sub_8298C1A0(ctx, base);
+  // GPU-less direct mode: no ring recycling here. An earlier spike reset the write pointers to the ring
+  // base when this check ran, but that corrupts a batch the command processor is still executing if the
+  // gate engages while submits are in flight; the fence flush in the B2C8 hook is what actually lets
+  // the guest continue (diagnosed 2026-12-15, docs/NATIVE_RENDERER_GPULESS_STUDY.md).
 }
 
 // GPU-less spike, part 2 (docs/NATIVE_RENDERER_GPULESS_STUDY.md): with the spike mask on, the submit
@@ -694,7 +875,8 @@ REX_EXTERN(__imp__sub_8298C2A0);
 REX_HOOK_RAW(sub_8298C2A0) {
   static std::atomic<uint64_t> calls{0};
   const uint64_t n = calls.fetch_add(1, std::memory_order_relaxed);
-  if (REXCVAR_GET(gow2_gpu_less_spike_mask) != 0) {
+  rex::glue::native_frontend::g_spike_calls_c2a0.store(n + 1, std::memory_order_relaxed);
+  if (REXCVAR_GET(gow2_direct_draws)) {
     if (n < 5 || n % 10000 == 0) {
       REXLOG_INFO("GPULESS spike: wait sub_8298C2A0 call {} skipped (r3={:08X} r4={} r5={} r6={})", n,
                   ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
@@ -703,5 +885,82 @@ REX_HOOK_RAW(sub_8298C2A0) {
   }
   __imp__sub_8298C2A0(ctx, base);
 }
+
+// GPU-less spike diagnostics: count calls into the ring-emit helpers and the swap, so a hang after the
+// mask shows whether the guest spins calling one of them or blocks inside a call nobody counts here.
+#define GOW2_SPIKE_COUNT_HOOK(name, counter) \
+  REX_EXTERN(__imp__##name); \
+  REX_HOOK_RAW(name) { \
+    const uint64_t n = counter.fetch_add(1, std::memory_order_relaxed); \
+    static std::atomic<uint64_t> masked_entries{0}; \
+    const bool trace = REXCVAR_GET(gow2_direct_draws) && masked_entries.fetch_add(1, std::memory_order_relaxed) < 20; \
+    if (trace) REXLOG_INFO("GPULESS spike: enter {} #{}", #name, n + 1); \
+    __imp__##name(ctx, base); \
+    if (trace) REXLOG_INFO("GPULESS spike: exit {} #{}", #name, n + 1); \
+  }
+// GPU-less spike, part 4: sub_8298B2C8 is the fence wait B380 calls (polls the completion word at
+// *(device+10896)+4 with timed event waits; sampled live inside it 2026-12-15). With the spike mask
+// on, completing instantly is the host-side fence bridge: the guest believes the fence landed, the
+// same contract squarehole360's fence bridge provides for Gears 3.
+REX_EXTERN(__imp__sub_8298B2C8);
+REX_HOOK_RAW(sub_8298B2C8) {
+  namespace nf = rex::glue::native_frontend;
+  static bool was_on = false;
+  const bool on = REXCVAR_GET(gow2_direct_draws);
+  if (on) {
+    nf::ResolveDirectExports();
+    if (nf::g_direct_gate_applied.load(std::memory_order_relaxed)) {
+      // Gate on: the flush IS the fence (queue drained = draws issued, in order).
+      if (nf::g_direct_flush) nf::g_direct_flush();
+      was_on = true;
+      return;
+    }
+    __imp__sub_8298B2C8(ctx, base);
+    // Engage only on an off->on transition well past boot: engaging from a launch-enabled cvar (or
+    // mid-load) deadlocks boot/load waits on completions the ring used to provide (diagnosed
+    // 2026-12-15), while engaging in steady gameplay is proven. The real fence just completed, so
+    // the CP is idle and no half-executed batch can be stranded.
+    if (!was_on && nf::g_direct_ticks.load(std::memory_order_relaxed) > 300 &&
+        !nf::g_direct_gate_applied.exchange(true)) {
+      REXLOG_INFO("GPULESS direct: CP gate on");
+      if (nf::g_direct_set_gate) nf::g_direct_set_gate(1);
+      std::thread([] {
+        uint64_t last_sum = 0;
+        int frozen_snapshots = 0;
+        bool sampled = false;
+        while (REXCVAR_GET(gow2_direct_draws)) {
+          std::this_thread::sleep_for(std::chrono::seconds(2));
+          const uint64_t bf40 = nf::g_spike_calls_bf40.load(std::memory_order_relaxed);
+          const uint64_t de88 = nf::g_spike_calls_de88.load(std::memory_order_relaxed);
+          const uint64_t e2e0 = nf::g_spike_calls_e2e0.load(std::memory_order_relaxed);
+          const uint64_t d430 = nf::g_spike_calls_d430.load(std::memory_order_relaxed);
+          const uint64_t c2a0 = nf::g_spike_calls_c2a0.load(std::memory_order_relaxed);
+          REXLOG_INFO("GPULESS spike counters: BF40={} DE88={} E2E0={} D430={} C2A0={}", bf40, de88, e2e0,
+                      d430, c2a0);
+          const uint64_t sum = bf40 + de88 + e2e0 + d430 + c2a0;
+          frozen_snapshots = (sum == last_sum) ? frozen_snapshots + 1 : 0;
+          last_sum = sum;
+          if (!sampled && frozen_snapshots >= 2) {
+            sampled = true;
+            nf::SampleAllThreadsBb();
+          }
+        }
+      }).detach();
+    }
+    was_on = true;
+    return;
+  }
+  was_on = false;
+  __imp__sub_8298B2C8(ctx, base);
+}
+GOW2_SPIKE_COUNT_HOOK(sub_8298BF40, rex::glue::native_frontend::g_spike_calls_bf40)
+GOW2_SPIKE_COUNT_HOOK(sub_8298DE88, rex::glue::native_frontend::g_spike_calls_de88)
+GOW2_SPIKE_COUNT_HOOK(sub_8298E2E0, rex::glue::native_frontend::g_spike_calls_e2e0)
+REX_EXTERN(__imp__sub_8298D430);
+REX_HOOK_RAW(sub_8298D430) {
+  rex::glue::native_frontend::g_spike_calls_d430.fetch_add(1, std::memory_order_relaxed);
+  __imp__sub_8298D430(ctx, base);
+}
+#undef GOW2_SPIKE_COUNT_HOOK
 
 #endif  // !defined(GOW2_NATIVE_PROBE_BUILD)
