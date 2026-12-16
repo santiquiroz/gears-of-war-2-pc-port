@@ -18,9 +18,13 @@ numbers refer to that tree (`out\sdk-build\rexglue-sdk` after `scripts\build-sdk
   still passes through a model of the Xbox 360 GPU (its command stream, registers and formats), and
   every shader is Xbox 360 GPU code translated to DXIL or SPIR-V, carrying extra work to behave like
   that GPU.
-- **Most of the old emulation overhead is already gone.** The native renderer (0.3.0, 0.3.4) keeps the
-  game's render targets as host textures, writes resolves straight into textures, and takes each draw
-  from the game's Direct3D calls instead of the console's command stream.
+- **Most of the old emulation overhead is already gone, but the GPU path is still a Xenos model.**
+  The native renderer (0.3.0) keeps the game's render targets as host textures and, for eligible
+  resolves, writes the reading textures straight from the host target after the console-style
+  guest-memory resolve has run. Where the native front end is on (non-Mali Android by default), each
+  draw's state is snapshotted from the game's Direct3D calls — but the command processor still turns
+  that snapshot back into console registers and issues the draw, so no path today draws without the
+  command processor, and shaders are still translated at run time on every path.
 - **The biggest single cost on PC was the native front end, and 0.3.8 turns it off there.** Turned on by
   default in 0.3.3, it snapshots the game's Direct3D state for every draw while the command processor
   still reads the console's command stream, so today it adds work instead of replacing it: 151 fps with it,
@@ -53,6 +57,7 @@ numbers refer to that tree (`out\sdk-build\rexglue-sdk` after `scripts\build-sdk
 | RX 7900 XT (player report, #26) | Act 1, near the gas canisters, about 4,300 draws a frame | Native | 117 fps in calm areas, about 50 there |
 | Ryzen 9 7900X3D + RX 7800 XT | Chapter 2 hospital, 800x450 window, unlocked | Guest registers as C++ locals (section 5 #18) against the same tree without them, alternated A B B A | 184 and 177 fps with, 184 and 176 without: the same. `gow2.exe` 90.2 to 72.2 MB |
 | Same | Chapter 2 hospital, a window, unlocked, Vulkan (`gpu_backend = vulkan`), the 0.4.4 package | `vulkan_tight_render_area` (SDK 0089) switched live on, off, on, off, 30 s each | 192.9, 193.3, 193.0 and 192.5 fps: the same, as expected on a GPU that does not render in tiles; the same picture |
+| Same | Chapter 2 hospital, 720p internal, unlocked, VSync off, Vulkan, 2026-12-15 | 0.4.18 DLLs (0116) against 0117-0119 DLLs, ABAB, second `FRAMESTATS` window of each run | old 154.9 and 172.1 fps, new 159.1 and 152.1 fps: inside the run-to-run spread, no measurable gain in this GPU-bound scene and no pipeline failures in either (same error count); the constant/state caches target CPU-bound scenes, still to be measured there |
 
 The 7900 XT drop is about 20 ms for 4,300 draws, roughly 4.6 µs per draw: a CPU cost per draw on the
 GPU command thread (section 3.1), not pixels. That report was on 0.3.7, with the native front end on.
@@ -189,9 +194,9 @@ Gain ÷ effort, with the platform each one helps. "Status" says what is done.
 | 6 | **Load and store only what is needed**: `CLEAR` for full clears, `DONT_CARE` for depth and stencil not read again and for fully overwritten targets, a render area that fits the pass | Android | medium-large (memory traffic is power) | medium | render area: SDK 0089 (0.4.4, `vulkan_tight_render_area`, on by default), the union of the scissors at the pass's draws and its clear rectangles; not measured on a phone yet. `CLEAR` and `DONT_CARE`: planned |
 | 7 | **Shaders specialised per draw**: texture sign and gamma, bool constants and the alpha test as specialisation constants, so off features compile out and LRZ stays on | Android, PC | medium-large GPU time | medium-high | planned |
 | 8 | **Vulkan descriptor sets written only when they change** | Android, PC Vulkan | medium CPU | medium | texture sets: SDK 0082 (`vulkan_reuse_texture_descriptors`, on by default on Android only). A draw keeps the stage's texture set when it binds the same image views and samplers as the set written last in the frame; a counter of destroyed views and samplers stops a recycled handle from passing as the same. Validation layers clean, pictures unchanged. RX 7800 XT, Vulkan, hospital at 720p internal: 52 % of the texture set writes skipped, frame rate unchanged (192 and 186 fps on, 200 and 188 off, ABAB). S25 Ultra: 53 % of the sets kept in chapter 2; its cost per frame there is not measured yet |
-| 9 | **Smaller constant uploads** for shaders with dynamic indexing | both | medium CPU and bus | medium | planned |
+| 9 | **Smaller constant uploads** for shaders with dynamic indexing | both | medium CPU and bus | medium | done (0117 fixed stages, 0118 float stages gather to a scratch and skip identical same-frame uploads in both backends); the gain still wants an A/B on a free GPU in a CPU-bound scene |
 | 10 | **Skip the guest-memory resolve** when every reader was written natively (keep the guest copy stale until something reads it) | both | 1-2 GPU passes and a copy per resolve | medium-high, coherency risk | planned |
-| 11 | **Shaders translated ahead of time** (with @NeloRojo's XenosRecomp pipeline, #22) and a pipeline warm-up from the game's own cache on first start | both | no stutters the first time an effect appears; no Vulkan translation on the command thread | medium | in discussion (#22) |
+| 11 | **Shaders translated ahead of time** (with @NeloRojo's XenosRecomp pipeline, #22) and a pipeline warm-up from the game's own cache on first start | both | no stutters the first time an effect appears; no Vulkan translation on the command thread | medium | in discussion (#22). The driver-pipeline half is done on every platform: D3D12 keeps an `ID3D12PipelineLibrary` (0027), and Vulkan now keeps `<title>.vkpc` on Windows and Linux too (0113; verified on an RX 7800 XT: created 23 MB on the first Vulkan run, loaded `ok` on the second, same picture). What remains is translating the guest shaders ahead of time instead of at run time |
 | 12 | **Heat-aware frame rate on Android**: keep the game's 30 fps cap by default and lower the internal resolution when Android reports little thermal headroom (ADPF), instead of racing to 50 fps and throttling | Android | a steadier warm frame rate | medium | idea |
 | 13 | **Idle command thread waits instead of yielding** (500 yields before each wait) | Android | CPU power, heat | low | measured, no gain: `gpu_worker_spin_us` (Android) polls for a set time instead; 50 µs changed neither CPU use nor the frame rate at the thermal cap on the S25 Ultra |
 | 14 | **Occlusion queries without GPU drains on PC**: read each result when the GPU has it, or a frame late | PC | none measurable in the hospital (on and off inside the spread); profile a scene with more queries first | medium | parked |
@@ -202,6 +207,8 @@ Gain ÷ effort, with the platform each one helps. "Status" says what is done.
 | 19 | **The game's wait for the GPU command thread sleeps instead of spinning**: the render thread polls the ring buffer's read pointer (`sub_8298C2A0` through `sub_82977688`), and the command processor writes that pointer back only after it has run every queued packet, so on the phone the thread spins about a whole core (96 %) while the GPU command thread itself uses about 57 % of one. Write the read pointer back as packets complete and let the poll sleep on an event the command processor signals | Android, Steam Deck | CPU power and heat (about one core) | medium | 0.4.4, off by default: `gow2_gpu_wait_sleep_us` frees about half a core on the phone but costs about 7 % of the frames per GPU GHz (section 2), and SDK 0088 (`gpu_read_pointer_writeback_blocks`) changed nothing next to the spin (section 6); the two together are not measured yet. A `sched_yield` per poll changed nothing, since no other thread wanted the core |
 | 20 | **Write watches before the protection check on Linux and Android**: a guest write to a page the GPU caches went through `QueryProtect`, which reads `/proc/self/maps`, before the write watches claimed it | Linux, Android | 15.6 % of the render thread's cycles on the phone in 0.4.3 | low | SDK 0086 (0.4.4); the frame rate not measured on its own |
 | 21 | **No allocation or cvar lookup per draw on the GPU command thread**: `IsReadbackMemexportEnabled` looked its cvar up by name on every draw (2.6 % of that thread on the phone) and `SharedMemory::RequestRanges` built a vector per request | all | a few % of the GPU command thread | low | SDK 0087 (0.4.4); not measured on its own |
+
+Issue [#31](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/31) (distant aliasing/fizzle at high internal resolution), investigated 2026-12-15: render targets always scale with the draw resolution, and a post-process target the game draws at half resolution (640x360 by design) is host 1280x720 at scale 2 - the same ratio as at scale 1, so that part is not a cap. The sampled result of a resolve only scales when the texture is tiled, its format has a scaled load shader and its range was marked resolved. The new `texture_scaled_resolve_trace` cvar (0116) logs which large textures stay unscaled and why; on the RX 7800 XT in chapter 2 at scale 2 the only unscaled entries were ordinary DXT textures (never resolve targets) and one linear 8-bit 1280x720 mask, so no colour post-process texture is being left behind by a missing format in the hospital scene. If the fizzle is relative-smoothness-identical at scale 1 and 2, it is the game's own half-resolution effects, and the fix would be a guest patch like `gow2_dof_upscaling_fix`, not the SDK. Measured 2026-12-15 (same spawn/camera, in-game screenshots, distant-zone gradient energy at equal presented size): chapter 2 hospital scale2/scale1 = 1.12 distant centre vs 1.09 near; chapter 17 cave 1.57 centre, 1.26 upper distant vs 1.56 near - no relative distant loss at scale 2 in either scene, so a remaining fizzle points at the temporal upscaler's distant input or the scene's own effects, not a buffer stuck at 720p.
 
 Before each change: profile it in the scene it targets. The first numbers to take are the command
 processor's time per draw stage at 4,300 draws (PC), the reason each of the 26 Android passes ends
@@ -214,7 +221,7 @@ So nobody tries them again without a new reason:
 
 | Change | Result |
 |---|---|
-| Skip every EDRAM ownership copy (`tools/native/experiment-edram-transfers.patch`) | 99 to 152 fps, but a black picture: the game needs some of them; the native renderer keeps only those |
+| Skip every EDRAM ownership copy (`tools/native/experiment-edram-transfers.patch`) | 99 to 152 fps, but a black picture: the game needs some of them. The native renderer keeps the ones it needs; on PC it currently keeps them all (`gpu_native_keep_transfers = "all"`, measured cost-free in the chapter 5 cinematic — see [NATIVE_RENDERER_PHASE2.md](NATIVE_RENDERER_PHASE2.md)) |
 | Index buffers copied on the CPU (0037), host-visible guest memory (0038) | No sustained gain on the S25; out of the series ([NATIVE_RENDERER_PHASE1.md](NATIVE_RENDERER_PHASE1.md)) |
 | Four pipeline creation threads instead of the default | No effect |
 | Half scene resolution on the phone (`ScreenPercentage` 50) | About 25 % less GPU work for 75 % fewer pixels, and a very blurry picture |
@@ -225,6 +232,28 @@ So nobody tries them again without a new reason:
 | The register save and restore helpers (`__savegprlr_*`, `__restgprlr_*`) inlined into every caller | About 1 % fewer instructions on the main guest thread, inside the spread in cycles; not shipped (the register-as-local options drop those calls anyway, section 5 #18) |
 | The NDK's default hardening (`-fstack-protector-strong`, `_FORTIFY_SOURCE`, unwind tables) off for the generated code on Android | In a sample file, 5 of 243 functions carry a stack canary and the code is 0.15 % larger with it; not worth a build exception |
 | The command processor writes the ring buffer's read pointer back after each block of packets instead of after the whole queue (SDK 0088, `gpu_read_pointer_writeback_blocks`), so the game's wait for ring space ends sooner (section 5 #19) | No effect. On the phone, fps -2.4 and fps per GHz -3.7 with the linear heat drift removed, and the GPU command thread 59 % to 55 % of a core: the command processor itself waits for the GPU, so the pointer does not move sooner. In WSL2, 76.1 against 75.5 M cycles a frame for the process. In the series since 0.4.4 but off by default, to try with `gow2_gpu_wait_sleep_us` (the render thread sleeps between polls, so an early write could shorten its idle time) |
+
+## 6b. Evaluated in December 2026, port pending measurements
+
+[BadVibrati0ns/rexglue-sdk](https://github.com/BadVibrati0ns/rexglue-sdk) carries the Proving Ground
+Recompiled SDK patch (BSD-3-Clause, credited there) on v0.10.0: a known-register bitset and type-0
+register ranges in the command processor (`gpu_type0_register_ranges`), Vulkan submission on a second
+thread (`vulkan_async_submission`), descriptor-set reuse and merged draw binds, shared-memory pages
+the CPU keeps rewriting compared instead of write-protected (`shared_memory_hot_page_uploads`,
+upload windows, invalidations that stop at texture watches), render-target transfers skipped when a
+full-screen rectangle overwrites them, and vblank pacing options. Measured there (Tony Hawk's
+Proving Ground, Linux, RTX 4090 Laptop, emulated renderer at 720p): 50.6 to 154.3 fps. Our tree
+already has the cousins of some of these (0070 bulk register writes, measured inside the spread on
+PC; 0082 texture descriptor reuse on Vulkan; 0054 whole-block uploads), but not the async submission
+thread, the hot-page comparison or the transfer skip. Not ported yet: each needs an A/B on this
+port's Vulkan path in a CPU-bound scene (hospital at 720p internal) with the per-stage timings, on a
+free GPU - the async submission thread in particular changes thread lifetimes around every queue
+submission. The CrownPark fork's pipeline-state cache is implemented here as 0119 (64-entry MRU in
+Vulkan `ConfigurePipeline`, exact-equality key over the shader hashes/modifications, the primitive
+fields, normalized depth/color, the render pass key and the three registers
+`GetCurrentStateDescription` reads); its gain still wants the same A/B. Their texture-fetch
+memoization (13-30 % identical fetch-constant rewrites on their title) is partly covered by 0117's
+fetch-stage skip, which compares the whole 768-byte fetch block per frame instead of per write.
 
 ## 7. How to measure
 

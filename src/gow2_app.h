@@ -325,9 +325,11 @@ class Gow2App : public rex::ReXApp {
   // GearUIScene_Base.UpdateScenePlayerState shows "Too many profile sessions" with more than two signed-in
   // profiles, and its accept handler keeps the box open while they stay signed in: the menus never come back.
   static void ClampLocalUsers() {
-    if (rex::cvar::Query<int32_t>("local_users") <= 2) return;
-    rex::cvar::SetFlagByName("local_users", "2");
-    REXLOG_INFO("gow2 local_users -> 2 (the game allows two signed-in players)");
+    const int limit = rex::cvar::Query<bool>("gow2_split4") ? 4 : 2;
+    if (rex::cvar::Query<int32_t>("local_users") <= limit) return;
+    rex::cvar::SetFlagByName("local_users", std::to_string(limit));
+    REXLOG_INFO("gow2 local_users -> {} (the game's signed-in player limit{}; see gow2_split4)",
+                limit, limit == 2 ? " without gow2_split4" : "");
   }
 
   // Before PrepareWidescreen: the automatic aspect depends on it.

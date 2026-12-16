@@ -308,9 +308,21 @@ class GroupPlanner {
       for (size_t i = 0; i < check.bytes.size(); ++i) {
         const uint32_t offset = check.offset + uint32_t(i);
         const uint8_t found = guest::LoadU8(base_, script_.data + offset);
-        if (found != check.bytes[i])
+        if (found != check.bytes[i]) {
+          // Context dump: the disk twin (tools/script_patch.py) can differ from guest memory when a
+          // package variant or an earlier group touched the script; showing the neighbourhood is what
+          // tells a wrong offset from a different script (issue #35: SP4-1).
+          std::string context;
+          const uint32_t begin = offset >= 8 ? offset - 8 : 0;
+          const uint32_t end = std::min<uint32_t>(script_.num, offset + 12);
+          for (uint32_t at = begin; at < end; ++at) {
+            if (at > begin) context += ' ';
+            context += Hex(guest::LoadU8(base_, script_.data + at), 2);
+          }
           return Fail(At(offset) + " expected " + Hex(check.bytes[i], 2) + ", found " +
-                      Hex(found, 2));
+                      Hex(found, 2) + "; guest bytes [" + Hex(begin, 4) + ".." + Hex(end, 4) +
+                      "]: " + context);
+        }
       }
     }
     return true;

@@ -188,6 +188,71 @@ ScriptRow RowD_1() {
   };
 }
 
+// NumActiveProfiles > 2  ->  > 4 (TwoPlayersOnly box never shows)
+ScriptRow RowSP4_1() {
+  return {
+      .id = "SP4-1",
+      .function = {"GearGame.GearUIScene_Base.UpdateScenePlayerState", "Function"},
+      .script_size = 650,
+      .checks = {
+          {0x005D, {0x16, 0x07, 0x00, 0xBC}},
+          {0x0067, {0x2C}},
+          {0x0069, {0x16}},
+      },
+      .byte_edits = {
+          {0x0068, 0x02, 0x04},
+      },
+  };
+}
+
+// GetLoggedInPlayerCount() <= 2  ->  <= 4 (accept handler lets the box close)
+ScriptRow RowSP4_2() {
+  return {
+      .id = "SP4-2",
+      .function = {"GearGame.GearUIScene_Base.OnTooManyProfilesErrorAccepted", "Function"},
+      .script_size = 42,
+      .checks = {
+          {0x000C, {0x2C}},
+          {0x000E, {0x16, 0x04}},
+      },
+      .byte_edits = {
+          {0x000D, 0x02, 0x04},
+      },
+  };
+}
+
+// GetLoggedInPlayerCount() <= 2  ->  <= 4 (client accept handler)
+ScriptRow RowSP4_3() {
+  return {
+      .id = "SP4-3",
+      .function = {"GearGame.GearGameUISceneClient.OnTooManyProfilesErrorAccepted", "Function"},
+      .script_size = 62,
+      .checks = {
+          {0x0016, {0x2C}},
+          {0x0018, {0x16, 0x04}},
+      },
+      .byte_edits = {
+          {0x0017, 0x02, 0x04},
+      },
+  };
+}
+
+// SynchronizePlayers default MaxPlayersAllowed = 2  ->  4
+ScriptRow RowSP4_4() {
+  return {
+      .id = "SP4-4",
+      .function = {"GearGame.GearGameUISceneClient.SynchronizePlayers", "Function"},
+      .script_size = 611,
+      .checks = {
+          {0x0000, {0x49, 0x00, 0x03, 0x2C}},
+          {0x0005, {0x15, 0x49, 0x00}},
+      },
+      .byte_edits = {
+          {0x0004, 0x02, 0x04},
+      },
+  };
+}
+
 }  // namespace
 
 PatchGroup CoopStage1Group(bool marcus_clones) {
@@ -195,6 +260,13 @@ PatchGroup CoopStage1Group(bool marcus_clones) {
       .name = "coop",
       .scripts = {RowS1_1(), marcus_clones ? RowD_1() : RowS1_2(), RowS1_3(), RowS1_5(), RowS1_6()},
       .defaults = {RowS1_4()},
+  };
+}
+
+PatchGroup Split4Group() {
+  return {
+      .name = "split4",
+      .scripts = {RowSP4_1(), RowSP4_2(), RowSP4_3(), RowSP4_4()},
   };
 }
 

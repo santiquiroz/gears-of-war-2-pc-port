@@ -1,0 +1,188 @@
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 5bcb40d..ef983e2 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -81,14 +81,16 @@ REXCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
+                     "Render tessellation as wireframe")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+ REXCVAR_DEFINE_BOOL(
+     vulkan_pipeline_cache_file, true, "GPU/Vulkan",
+     "Keep the driver's compiled pipelines in <title>.vkpc beside the shader storage and give them "
+     "back to the driver at the next launch, so the stored pipelines are not compiled again at "
+     "every boot")
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++#endif
+ 
++#if REX_PLATFORM_ANDROID
+ REXCVAR_DEFINE_BOOL(vulkan_android_empty_fragment_shader, false, "GPU/Vulkan",
+                     "Give pipelines without a Xenos pixel shader an empty fragment shader when "
+                     "color targets are bound (with write mask 0), instead of no fragment stage, "
+@@ -129,7 +131,7 @@ namespace rex::graphics::vulkan {
+ 
+ namespace {
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+ constexpr int64_t kAndroidPipelineCacheSaveIntervalSeconds = 120;
+ 
+ std::vector<uint8_t> ReadAndroidPipelineCacheFile(const std::filesystem::path& path) {
+@@ -204,7 +206,9 @@ bool WriteAndroidPipelineCacheFile(const std::filesystem::path& path,
+   std::filesystem::remove(temporary_path, error);
+   return false;
+ }
++#endif
+ 
++#if REX_PLATFORM_ANDROID
+ constexpr std::string_view kEmptyFragmentShaderSource = R"(#version 460
+ void main() {}
+ )";
+@@ -610,7 +614,7 @@ bool VulkanPipelineCache::Initialize() {
+   return true;
+ }
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+ pipeline_cache_file::DeviceIdentity VulkanPipelineCache::GetAndroidDeviceIdentity() const {
+   const auto* vulkan_device = command_processor_.GetVulkanDevice();
+   VkPhysicalDeviceProperties properties;
+@@ -722,7 +726,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+     }
+   }
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   OpenAndroidPipelineCache(shader_storage_shareable_root / fmt::format("{:08X}.vkpc", title_id));
+ #endif
+ 
+@@ -1026,7 +1030,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   shader_storage_title_id_ = title_id;
+ 
+   // Start the storage writing thread.
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   {
+     std::lock_guard<std::mutex> lock(storage_write_request_lock_);
+     storage_write_save_pipeline_cache_ =
+@@ -1060,7 +1064,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+     rex::thread::Wait(storage_write_thread_.get(), false);
+     storage_write_thread_.reset();
+   }
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   SaveAndroidPipelineCache();
+   android_pipeline_cache_path_.clear();
+   {
+@@ -1093,7 +1097,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+ }
+ 
+ void VulkanPipelineCache::EndSubmission() {
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   if (android_pipeline_cache_.load(std::memory_order_acquire) != VK_NULL_HANDLE &&
+       android_pipelines_since_cache_save_.load(std::memory_order_relaxed) != 0 &&
+       std::chrono::steady_clock::now() - android_pipeline_cache_save_requested_at_ >=
+@@ -1179,7 +1183,7 @@ void VulkanPipelineCache::Shutdown() {
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   const VkPipelineCache pipeline_cache =
+       android_pipeline_cache_.load(std::memory_order_acquire);
+   if (pipeline_cache != VK_NULL_HANDLE) {
+@@ -3922,7 +3926,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+   VkPipeline pipeline;
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   VkResult create_result = dfn.vkCreateGraphicsPipelines(
+       device, android_pipeline_cache_.load(std::memory_order_acquire), 1,
+       &pipeline_create_info, nullptr, &pipeline);
+@@ -3946,7 +3950,7 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+     return false;
+   }
+   CountShaderStoragePlay(shader_storage_play_pipeline_count);
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   android_pipelines_since_cache_save_.fetch_add(1, std::memory_order_relaxed);
+ #endif
+   bool was_placeholder =
+@@ -4224,7 +4228,7 @@ void VulkanPipelineCache::StorageWriteThread() {
+     const Shader* shader = nullptr;
+     PipelineStoredDescription pipeline_description;
+     bool write_pipeline = false;
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+     bool save_pipeline_cache = false;
+ #endif
+     {
+@@ -4248,7 +4252,7 @@ void VulkanPipelineCache::StorageWriteThread() {
+         storage_write_flush_pipelines_ = false;
+         flush_pipelines = true;
+       }
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+       save_pipeline_cache = storage_write_save_pipeline_cache_;
+       storage_write_save_pipeline_cache_ = false;
+       if (!shader && !write_pipeline && !save_pipeline_cache) {
+@@ -4263,7 +4267,7 @@ void VulkanPipelineCache::StorageWriteThread() {
+ #endif
+     }
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+     if (save_pipeline_cache) {
+       SaveAndroidPipelineCache();
+     }
+diff --git a/include/rex/graphics/vulkan/pipeline_cache.h b/include/rex/graphics/vulkan/pipeline_cache.h
+index a33fccd..2e88adf 100644
+--- a/include/rex/graphics/vulkan/pipeline_cache.h
++++ b/include/rex/graphics/vulkan/pipeline_cache.h
+@@ -39,7 +39,7 @@
+ #include <rex/graphics/xenos.h>
+ #include <rex/ui/vulkan/api.h>
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+ #include <chrono>
+ #include <rex/graphics/vulkan/pipeline_cache_file.h>
+ #endif
+@@ -478,7 +478,7 @@ class VulkanPipelineCache {
+ 
+   // Thread for asynchronous writing to the storage streams.
+   void StorageWriteThread();
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+   void OpenAndroidPipelineCache(const std::filesystem::path& path);
+   void RequestAndroidPipelineCacheSave();
+   void SaveAndroidPipelineCache();
+diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
+index e03ffb3..e2d7475 100644
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -773,7 +773,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+ 
+   // Vulkan 1.0.
+ #include <rex/ui/vulkan/functions/device_1_0.inc>
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+ #include <rex/ui/vulkan/functions/device_1_0_pipeline_cache.inc>
+ #endif
+ 
+diff --git a/include/rex/ui/vulkan/device.h b/include/rex/ui/vulkan/device.h
+index f61e9d1..909d19b 100644
+--- a/include/rex/ui/vulkan/device.h
++++ b/include/rex/ui/vulkan/device.h
+@@ -211,7 +211,7 @@ class VulkanDevice {
+ #define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name) \
+   PFN_##core_name core_name = nullptr;
+ #include <rex/ui/vulkan/functions/device_1_0.inc>
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_ANDROID || REX_PLATFORM_WIN32 || REX_PLATFORM_LINUX
+ #include <rex/ui/vulkan/functions/device_1_0_pipeline_cache.inc>
+ #endif
+     // VK_KHR_swapchain (#2)

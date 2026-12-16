@@ -1406,7 +1406,25 @@ void AddMultiplayer(std::vector<Setting>& out) {
       .choices = {
           C("1", "1"),
           C("2", "2"),
+          C("3", "3"),
+          C("4", "4"),
       }});
+  out.push_back(Setting{
+      .id = "gow2_split4",
+      .tab = Tab::kMultiplayer,
+      .kind = Kind::kToggle,
+      .apply = Apply::kRestart,
+      .platforms = kAllPlatforms,
+      .label_en = "Four-player split-screen (experimental)",
+      .label_es = "Pantalla dividida para cuatro jugadores (experimental)",
+      .help_en =
+          "Lifts the game's two signed-in player limit for split-screen (issue #35) so Split-screen "
+          "players can be 3 or 4. Experimental: HUD and spawning for players 3 and 4 may misbehave. "
+          "Applies on the next start.",
+      .help_es =
+          "Levanta el límite del juego de dos jugadores en pantalla dividida (issue #35) para poder "
+          "elegir 3 o 4 en Jugadores en pantalla dividida. Experimental: el HUD y la aparición de los "
+          "jugadores 3 y 4 pueden fallar. Se aplica al reiniciar."});
   out.push_back(Setting{
       .id = "input_pad_first_user",
       .tab = Tab::kMultiplayer,

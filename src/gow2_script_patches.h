@@ -133,6 +133,9 @@ std::vector<uint8_t> AsciiZ(std::string_view text);
 // The Stage 1 co-op group (rows S1-1..S1-6). With marcus_clones, row D-1 replaces S1-2.
 PatchGroup CoopStage1Group(bool marcus_clones);
 
+// The split-screen four-player group (rows SP4-1..SP4-4, issue #35), behind gow2_split4.
+PatchGroup Split4Group();
+
 // Stable over runs and platforms: depends only on the rows and the player count.
 uint64_t GroupHash(const PatchGroup& group, int players);
 

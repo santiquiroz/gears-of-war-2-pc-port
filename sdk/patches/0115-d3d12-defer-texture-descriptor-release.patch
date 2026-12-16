@@ -1,0 +1,20 @@
+diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_cache.cpp
+index 4c1c28f..1f6d51a 100644
+--- a/src/graphics/d3d12/texture_cache.cpp
++++ b/src/graphics/d3d12/texture_cache.cpp
+@@ -1865,8 +1865,14 @@ D3D12TextureCache::D3D12Texture::D3D12Texture(D3D12TextureCache& texture_cache,
+ 
+ D3D12TextureCache::D3D12Texture::~D3D12Texture() {
+   auto& d3d12_texture_cache = static_cast<D3D12TextureCache&>(texture_cache());
++  // Defer like SetReplacement does: a descriptor freed here can still be read by
++  // submissions already recorded (bindless indices persisted in constant buffers
++  // are not sealed by MarkAsUsed), and freeing it at once lets the next texture
++  // reuse the slot under those draws. Issue #44: blue/white weapons at
++  // resolution_scale 2 with the frame rate uncapped, when eviction churns.
++  const uint64_t submission = d3d12_texture_cache.command_processor_.GetCurrentSubmission();
+   for (const auto& descriptor_pair : srv_descriptors_) {
+-    d3d12_texture_cache.ReleaseTextureDescriptor(descriptor_pair.second);
++    d3d12_texture_cache.DeferTextureDescriptorRelease(descriptor_pair.second, submission);
+   }
+ }
+ 

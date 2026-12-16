@@ -266,6 +266,8 @@ next start. Menu prompts update after a restart.
 | Your name | `user_name` | text, up to 15 characters | restart | all |
 | System Link (LAN and internet) | `net_link_active` | on, off | restart | all |
 | Co-op players | `gow2_coop_players` | 2, 3, 4, 8, 10 (8 and 10 experimental) | restart | all |
+| Split-screen players | `local_users` | 1, 2 (3 and 4 with the row below) | restart | all |
+| Four-player split-screen (experimental) | `gow2_split4` | on, off | restart | all |
 | Friendly fire (co-op) | `gow2_friendly_fire` | on, off | now | all |
 | Go to player 1 | action | | now | all |
 | Key: go to player 1 | `bind_coop_go_to_player1` | a key, F6 by default | now | all |
