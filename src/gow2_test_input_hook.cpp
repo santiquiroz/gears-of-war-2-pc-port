@@ -22,6 +22,10 @@ REXCVAR_DEFINE_STRING(gow2_test_input, "", "Testing",
                       "window has no focus; for automated tests. Empty = off");
 REXCVAR_DEFINE_STRING(gow2_test_input_p2, "", "Testing",
                       "Like gow2_test_input, for guest user 1 (split-screen tests).");
+REXCVAR_DEFINE_STRING(gow2_test_input_p3, "", "Testing",
+                      "Like gow2_test_input, for guest user 2 (four-player split-screen tests, issue #35).");
+REXCVAR_DEFINE_STRING(gow2_test_input_p4, "", "Testing",
+                      "Like gow2_test_input, for guest user 3 (four-player split-screen tests, issue #35).");
 
 namespace rex::glue {
 namespace {
@@ -44,6 +48,16 @@ PadFile& TheFile() {
   return file;
 }
 PadFile& TheFileP2() {
+  static PadFile file;
+  return file;
+}
+
+PadFile& TheFileP3() {
+  static PadFile file;
+  return file;
+}
+
+PadFile& TheFileP4() {
   static PadFile file;
   return file;
 }
@@ -105,6 +119,14 @@ void ApplyTestInput(uint8_t* base, uint32_t user_index, uint32_t state_addr, uin
     const std::string path = REXCVAR_GET(gow2_test_input_p2);
     if (path.empty()) return;
     ApplyForFile(base, user_index, state_addr, result, path, TheFileP2());
+  } else if (user_index == 2) {
+    const std::string path = REXCVAR_GET(gow2_test_input_p3);
+    if (path.empty()) return;
+    ApplyForFile(base, user_index, state_addr, result, path, TheFileP3());
+  } else if (user_index == 3) {
+    const std::string path = REXCVAR_GET(gow2_test_input_p4);
+    if (path.empty()) return;
+    ApplyForFile(base, user_index, state_addr, result, path, TheFileP4());
   }
 }
 
