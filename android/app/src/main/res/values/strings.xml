@@ -40,6 +40,7 @@
     <string name="launch_sgsr">Snapdragon GSR</string>
     <string name="launch_play">Play</string>
     <string name="launch_safe_mode">Safe mode</string>
+    <string name="launch_safe_mode_hint">For this launch only: phone driver, sparse memory off, 1x resolution, bilinear filter and object shadows off. Safe mode does not save dropdown changes. Use Play to save them.</string>
     <string name="launch_reset">Reset settings</string>
     <string name="launch_share_log">Share last log</string>
     <string name="launch_no_log">No log is available.</string>

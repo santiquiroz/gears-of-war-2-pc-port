@@ -50,7 +50,7 @@ public class Gow2Activity extends SDLActivity
     private LaunchMarker launchMarker;
     private boolean nativeStarted;
     private boolean resumed;
-    private boolean useSystemDriver;
+    private boolean safeModeEnabled;
 
     public boolean requestSustainedPerformanceMode(boolean enable) {
         PowerManager pm = getSystemService(PowerManager.class);
@@ -180,7 +180,7 @@ public class Gow2Activity extends SDLActivity
     @Override
     public void play(boolean safeMode) {
         // Safe mode starts with the phone's driver; the custom one stays installed.
-        useSystemDriver = safeMode;
+        safeModeEnabled = safeMode;
         startNativeSide();
     }
 
@@ -242,7 +242,7 @@ public class Gow2Activity extends SDLActivity
     }
 
     private void markNativeStarted() {
-        NativeEnvironment.applyGpuDriver(getFilesDir(), new File(getApplicationInfo().sourceDir), useSystemDriver);
+        NativeEnvironment.applyGpuDriver(getFilesDir(), new File(getApplicationInfo().sourceDir), safeModeEnabled);
         if (resumed) {
             createLaunchMarker();
         }
@@ -264,7 +264,8 @@ public class Gow2Activity extends SDLActivity
 
     @Override
     protected String[] getArguments() {
-        return new String[] {"--game_data_root=" + paths.gameDir().getAbsolutePath()};
+        // ReXGlue applies CLI above TOML, including cvars registered by late-loaded GPU plugins.
+        return SafeLaunch.buildArguments(paths.gameDir().getAbsolutePath(), safeModeEnabled);
     }
 
     @Override

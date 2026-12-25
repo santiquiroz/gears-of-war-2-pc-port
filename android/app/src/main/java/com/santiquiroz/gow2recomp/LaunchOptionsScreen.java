@@ -102,6 +102,7 @@ final class LaunchOptionsScreen {
         addGpuDriverRow(column);
         column.addView(button(R.string.launch_play, v -> start(false)), spaced());
         column.addView(button(R.string.launch_safe_mode, v -> start(true)), spaced());
+        column.addView(text(activity.getString(R.string.launch_safe_mode_hint), 14));
         column.addView(button(R.string.launch_reset, v -> reset()), spaced());
         column.addView(button(R.string.launch_share_log, v -> shareLog()), spaced());
         column.addView(updateStatus, spaced());
@@ -180,14 +181,7 @@ final class LaunchOptionsScreen {
             return;
         }
         try {
-            String updated = selectedSettings();
-            if (safeMode) {
-                updated = safeSettings(updated);
-            }
-            if (!updated.equals(original)) {
-                writeSettings(updated);
-                original = updated;
-            }
+            original = LaunchSettings.save(settings(), original, selectedSettings(), safeMode);
         } catch (IOException | RuntimeException e) {
             showError(R.string.launch_write_failed, e);
             return;
@@ -201,24 +195,6 @@ final class LaunchOptionsScreen {
             updated = choice.apply(updated);
         }
         return updated;
-    }
-
-    private static String safeSettings(String toml) {
-        String updated = TomlRows.set(toml, "vulkan_sparse_shared_memory", "false");
-        updated = TomlRows.set(updated, "resolution_scale", "1");
-        updated = TomlRows.set(updated, "present_effect", "\"bilinear\"");
-        return TomlRows.set(updated, "gow2_gfx_light_environment_shadows", "\"off\"");
-    }
-
-    private void writeSettings(String updated) throws IOException {
-        Files.createDirectories(dataDir.toPath());
-        File temporary = File.createTempFile("gow2-settings-", ".tmp", dataDir);
-        try {
-            Files.write(temporary.toPath(), updated.getBytes(StandardCharsets.UTF_8));
-            Files.move(temporary.toPath(), settings().toPath(), StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temporary.toPath());
-        }
     }
 
     private void reset() {
