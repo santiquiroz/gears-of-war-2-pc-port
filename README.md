@@ -5,6 +5,8 @@
 [![License: BSD-3-Clause](https://img.shields.io/github/license/santiquiroz/gears-of-war-2-pc-port)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/santiquiroz/gears-of-war-2-pc-port?style=social)](https://github.com/santiquiroz/gears-of-war-2-pc-port/stargazers)
 
+<a href="https://recomplauncher.com/game/gears-of-war-2-pc-port"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **Website:** [santiquiroz.github.io/gears-of-war-2-pc-port](https://santiquiroz.github.io/gears-of-war-2-pc-port/)
 
 Retail Xbox 360 Gears of War 2 statically recompiled from the player's own `default.xex` to native x64 code with the ReXGlue SDK. The game code is recompiled, not JIT-emulated; the GPU side is still a model of the Xbox 360 GPU in the SDK (command stream, runtime shader translation and guest-memory resolves — see [docs/PERFORMANCE.md](docs/PERFORMANCE.md) §1 and §4 for exactly what is native today and what is not). Players must own the game. An earlier fan port ("Hollow") was built from a leaked 2008 development build; this one runs the complete retail game.
@@ -89,6 +91,8 @@ It does not ask when the game folder is inside the exe's folder or right next to
 ```text
 gow2.exe --game_data_root="C:\Games\GoW2"
 ```
+
+`--game` is a short name for the same option.
 
 The first time you play System Link co-op, Windows asks whether `gow2.exe` may use the network: allow it, or the other players will not find your game.
 
