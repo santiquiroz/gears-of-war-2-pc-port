@@ -204,7 +204,7 @@
       "defaults": { "gow2_prompts": "\"auto\"" }
     }
   ],
-  "saves": ["{data}/user"],
+  "saves": ["{data}/user", "{data}/gow2.toml"],
   "folders": {
     "saves": [{ "path": "{data}/user" }],
     "logs": [{ "path": "{data}/logs" }],
