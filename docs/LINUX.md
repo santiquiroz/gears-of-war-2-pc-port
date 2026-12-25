@@ -57,8 +57,8 @@ start, so player choices win and new defaults arrive automatically. An old `gow2
 executable is moved to the user config folder on first start. A `portable.txt` beside the executable
 keeps settings and the remembered game path beside it.
 
-Started from RecompLauncher, all of these go in its data folder instead, `recompdata` inside the game folder,
-and the launcher does the updates (see [SAVES.md](SAVES.md)).
+Started from RecompLauncher, the settings, saves, cache and logs go in its data folder instead, `recompdata`
+inside the game folder, and the launcher does the updates (see [SAVES.md](SAVES.md)).
 
 ## Updating
 
