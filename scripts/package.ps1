@@ -173,7 +173,7 @@ function Copy-VcRuntime([string]$StageDir) {
 }
 
 function Copy-RepoDocs([string]$Root, [string]$StageDir, [string]$ConfigPath) {
-    foreach ($name in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md')) {
+    foreach ($name in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'recomplauncher.json')) {
         $src = Join-Path $Root $name
         if (-not (Test-Path $src)) {
             Fail "Required repo file missing: $src"

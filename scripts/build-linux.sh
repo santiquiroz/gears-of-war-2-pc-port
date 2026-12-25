@@ -118,7 +118,7 @@ make_package() {
   mkdir -p "$dir"
   cp "$build/gow2" "$build"/lib*.so "$dir/"
   cp "$build/gamecontrollerdb.txt" "$build/gow2.default.toml" "$dir/"
-  cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$dir/"
+  cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$root/recomplauncher.json" "$dir/"
   cp "$root/docs/LINUX.md" "$dir/README-LINUX.md"
   install -m 755 "$root/scripts/linux/gow2.sh" "$dir/gow2.sh"
   tar -C "$build/package" -czf "$build/package/$name.tar.gz" "$name"
