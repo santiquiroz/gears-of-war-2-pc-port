@@ -1,0 +1,63 @@
+diff --git a/src/graphics/d3d12/gow2_nr.cpp b/src/graphics/d3d12/gow2_nr.cpp
+index 83c4d2c..04d1a3b 100644
+--- a/src/graphics/d3d12/gow2_nr.cpp
++++ b/src/graphics/d3d12/gow2_nr.cpp
+@@ -98,6 +98,8 @@ std::wstring WideFromUtf8(const std::string& text) {
+ std::wstring ResolveDir() {
+   const std::string& configured = REXCVAR_GET(gow2_nr_dir);
+   if (!configured.empty()) return WideFromUtf8(configured);
++  const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++  if (launcher_data && *launcher_data) return std::wstring(launcher_data) + L"\\nr";
+   const wchar_t* env = _wgetenv(L"LOCALAPPDATA");
+   return nr::DefaultDir(env ? env : L"");
+ }
+diff --git a/src/graphics/d3d12/texture_replacement.cpp b/src/graphics/d3d12/texture_replacement.cpp
+index b4a81c0..e99db08 100644
+--- a/src/graphics/d3d12/texture_replacement.cpp
++++ b/src/graphics/d3d12/texture_replacement.cpp
+@@ -974,7 +974,14 @@ void TextureReplacementManager::PrepareHistoryCache() {
+     }
+ #endif
+     std::error_code ec;
+-    const auto logs = rex::filesystem::GetExecutableFolder() / "logs";
++    // The app writes its logs to RecompLauncher's data folder when the launcher starts it.
++    std::filesystem::path logs = rex::filesystem::GetExecutableFolder() / "logs";
++#ifdef _WIN32
++    const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++    if (launcher_data && *launcher_data) {
++      logs = std::filesystem::path(launcher_data) / "logs";
++    }
++#endif
+     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+     std::filesystem::directory_iterator it(logs, ec), end;
+     for (; !ec && it != end; it.increment(ec)) {
+diff --git a/src/ui/d3d12/d3d12_presenter.cpp b/src/ui/d3d12/d3d12_presenter.cpp
+index 1bb7c7f..f084c83 100644
+--- a/src/ui/d3d12/d3d12_presenter.cpp
++++ b/src/ui/d3d12/d3d12_presenter.cpp
+@@ -58,7 +58,12 @@ namespace rex::ui::d3d12 {
+ 
+ namespace {
+ 
+-std::filesystem::path ScreenshotPath() {
++std::filesystem::path ScreenshotFolder() {
++  // RecompLauncher's data folder holds everything the game writes.
++  const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++  if (launcher_data && *launcher_data) {
++    return std::filesystem::path(launcher_data) / L"screenshots";
++  }
+   PWSTR pictures = nullptr;
+   HRESULT result = SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DEFAULT, nullptr, &pictures);
+   if (FAILED(result)) {
+@@ -66,6 +71,11 @@ std::filesystem::path ScreenshotPath() {
+   }
+   std::filesystem::path path = std::filesystem::path(pictures) / L"Gears of War 2 PC";
+   CoTaskMemFree(pictures);
++  return path;
++}
++
++std::filesystem::path ScreenshotPath() {
++  std::filesystem::path path = ScreenshotFolder();
+   std::filesystem::create_directories(path);
+   auto now = std::chrono::system_clock::now();
+   auto stamp = std::chrono::system_clock::to_time_t(now);
