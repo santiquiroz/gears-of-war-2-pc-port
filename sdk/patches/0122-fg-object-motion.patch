@@ -1,0 +1,1458 @@
+diff --git a/include/rex/graphics/d3d12/gow2_object_motion.h b/include/rex/graphics/d3d12/gow2_object_motion.h
+new file mode 100644
+index 0000000..cda21f2
+--- /dev/null
++++ b/include/rex/graphics/d3d12/gow2_object_motion.h
+@@ -0,0 +1,74 @@
++#pragma once
++
++#include <windows.h>
++
++#include <d3d12.h>
++#include <wrl/client.h>
++
++#include <cstdint>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace rex::graphics::d3d12::gow2 {
++
++struct ObjectMotionInput {
++  ID3D12Device* device;
++  ID3D12GraphicsCommandList* list;
++  ID3D12Resource* color;
++  DXGI_FORMAT color_view_format;
++  ID3D12Resource* motion;
++  uint32_t width, height;
++  bool reset;
++  uint64_t submission;
++};
++
++class ObjectMotion {
++ public:
++  ObjectMotion() = default;
++  ObjectMotion(const ObjectMotion&) = delete;
++  ObjectMotion& operator=(const ObjectMotion&) = delete;
++
++  ID3D12Resource* Refine(const ObjectMotionInput& input);
++  void RetireCompleted(uint64_t completed_submission);
++  const std::string& error() const { return error_; }
++
++ private:
++  bool Ensure(const ObjectMotionInput& input);
++  bool EnsureTextures(ID3D12Device* device, uint32_t width, uint32_t height,
++                      uint64_t submission);
++  void Fail(const char* what);
++  void PassHandles(uint32_t slice, uint32_t pass, D3D12_CPU_DESCRIPTOR_HANDLE* srv_cpu,
++                   D3D12_GPU_DESCRIPTOR_HANDLE* srv_gpu,
++                   D3D12_CPU_DESCRIPTOR_HANDLE* uav_cpu,
++                   D3D12_GPU_DESCRIPTOR_HANDLE* uav_gpu);
++  void FillSrvs(D3D12_CPU_DESCRIPTOR_HANDLE base, ID3D12Resource* const srvs[4],
++                const DXGI_FORMAT formats[4]);
++  void FillUav(D3D12_CPU_DESCRIPTOR_HANDLE at, ID3D12Resource* uav, DXGI_FORMAT format);
++  void RunPass(ID3D12GraphicsCommandList* list, uint32_t pass, uint32_t slice,
++               ID3D12Resource* const srvs[4], const DXGI_FORMAT formats[4],
++               ID3D12Resource* uav, DXGI_FORMAT uav_format, uint32_t dispatch_w,
++               uint32_t dispatch_h);
++
++  Microsoft::WRL::ComPtr<ID3D12Device> device_;
++  Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_[6];
++  Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap_;
++  UINT descriptor_inc_ = 0;
++  uint32_t slice_ = 0;
++  Microsoft::WRL::ComPtr<ID3D12Resource> quarter_[2];
++  Microsoft::WRL::ComPtr<ID3D12Resource> eighth_[2];
++  Microsoft::WRL::ComPtr<ID3D12Resource> coarse_;
++  Microsoft::WRL::ComPtr<ID3D12Resource> refined_;
++  Microsoft::WRL::ComPtr<ID3D12Resource> filtered_;
++  Microsoft::WRL::ComPtr<ID3D12Resource> output_;
++  uint32_t width_ = 0, height_ = 0;
++  uint32_t quarterW_ = 0, quarterH_ = 0, eighthW_ = 0, eighthH_ = 0;
++  int ping_ = 0;
++  bool has_prev_ = false;
++  bool failed_ = false;
++  std::string error_;
++  std::vector<std::pair<uint64_t, Microsoft::WRL::ComPtr<ID3D12Resource>>> retired_;
++};
++
++}  // namespace rex::graphics::d3d12::gow2
+diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
+index e90a71e..89f2c47 100644
+--- a/src/graphics/CMakeLists.txt
++++ b/src/graphics/CMakeLists.txt
+@@ -89,6 +89,7 @@ if(REXGLUE_USE_D3D12)
+         d3d12/gow2_nr.cpp
+         d3d12/gow2_fsr.cpp
+         d3d12/gow2_framegen.cpp
++        d3d12/gow2_object_motion.cpp
+     )
+ endif()
+ 
+diff --git a/src/graphics/d3d12/gow2_object_motion.cpp b/src/graphics/d3d12/gow2_object_motion.cpp
+new file mode 100644
+index 0000000..1032e32
+--- /dev/null
++++ b/src/graphics/d3d12/gow2_object_motion.cpp
+@@ -0,0 +1,704 @@
++#include <rex/graphics/d3d12/gow2_object_motion.h>
++
++#include <windows.h>
++
++#include <d3d12.h>
++#include <d3dcompiler.h>
++#include <wrl/client.h>
++
++#include <cfloat>
++#include <cstdint>
++#include <cstring>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace rex::graphics::d3d12::gow2 {
++namespace {
++
++using Microsoft::WRL::ComPtr;
++
++constexpr uint32_t kThreads = 8;
++constexpr uint32_t kSlices = 8;
++constexpr uint32_t kPassCount = 6;
++constexpr uint32_t kDescsPerPass = 5;
++constexpr uint32_t kDescsPerSlice = kPassCount * kDescsPerPass;
++
++constexpr char kDown4Shader[] = R"(
++Texture2D<float4> Color : register(t0);
++RWTexture2D<float4> Quarter : register(u0);
++cbuffer Params : register(b0)
++{
++    uint renderW; uint renderH; uint quarterW; uint quarterH; uint eighthW; uint eighthH;
++};
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= quarterW || id.y >= quarterH) return;
++    uint baseX = id.x * 4;
++    uint baseY = id.y * 4;
++    float4 sum = float4(0, 0, 0, 0);
++    uint count = 0;
++    for (uint oy = 0; oy < 4; ++oy)
++    {
++        for (uint ox = 0; ox < 4; ++ox)
++        {
++            uint sx = baseX + ox;
++            uint sy = baseY + oy;
++            if (sx < renderW && sy < renderH)
++            {
++                sum += Color.Load(uint3(sx, sy, 0));
++                ++count;
++            }
++        }
++    }
++    Quarter[id.xy] = sum / float(count);
++}
++)";
++
++constexpr char kDown2Shader[] = R"(
++Texture2D<float4> Quarter : register(t0);
++RWTexture2D<float4> Eighth : register(u0);
++cbuffer Params : register(b0)
++{
++    uint renderW; uint renderH; uint quarterW; uint quarterH; uint eighthW; uint eighthH;
++};
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= eighthW || id.y >= eighthH) return;
++    uint baseX = id.x * 2;
++    uint baseY = id.y * 2;
++    float4 sum = float4(0, 0, 0, 0);
++    uint count = 0;
++    for (uint oy = 0; oy < 2; ++oy)
++    {
++        for (uint ox = 0; ox < 2; ++ox)
++        {
++            uint sx = baseX + ox;
++            uint sy = baseY + oy;
++            if (sx < quarterW && sy < quarterH)
++            {
++                sum += Quarter.Load(uint3(sx, sy, 0));
++                ++count;
++            }
++        }
++    }
++    Eighth[id.xy] = sum / float(count);
++}
++)";
++
++constexpr char kCoarseShader[] = R"(
++Texture2D<float4> Cur : register(t0);
++Texture2D<float4> Prev : register(t1);
++SamplerState LinearClamp : register(s0);
++RWTexture2D<float2> Coarse : register(u0);
++cbuffer Params : register(b0)
++{
++    uint renderW; uint renderH; uint quarterW; uint quarterH; uint eighthW; uint eighthH;
++};
++float WindowCost(int2 p, float2 m, float limit)
++{
++    float sum = 0.0;
++    float2 dims = float2(float(eighthW), float(eighthH));
++    float2 off = m / 8.0;
++    for (int oy = -2; oy <= 2; ++oy)
++    {
++        for (int ox = -2; ox <= 2; ++ox)
++        {
++            int2 q = p + int2(ox, oy);
++            int2 qc = clamp(q, int2(0, 0), int2(int(eighthW) - 1, int(eighthH) - 1));
++            float4 c = Cur.Load(uint3(uint(qc.x), uint(qc.y), 0));
++            float2 puv = (float2(float(q.x), float(q.y)) + 0.5 + off) / dims;
++            float4 pr = Prev.SampleLevel(LinearClamp, puv, 0);
++            sum += (abs(c.r - pr.r) + abs(c.g - pr.g) + abs(c.b - pr.b)) * 255.0;
++        }
++        if (sum / 25.0 >= limit) return sum / 25.0;
++    }
++    return sum / 25.0;
++}
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= eighthW || id.y >= eighthH) return;
++    int2 p = int2(int(id.x), int(id.y));
++    float bestCost = 3.402823466e+38;
++    float2 best = float2(0, 0);
++    for (int iy = 0; iy < 5; ++iy)
++    {
++        float dy = float(iy * 8 - 16);
++        for (int ix = 0; ix < 9; ++ix)
++        {
++            float dx = float(ix * 8 - 32);
++            float2 m = float2(dx, dy);
++            float penalty = 0.1 * (abs(dx) + abs(dy));
++            float cost = WindowCost(p, m, bestCost - penalty) + penalty;
++            if (cost < bestCost)
++            {
++                bestCost = cost;
++                best = m;
++            }
++        }
++    }
++    Coarse[id.xy] = best;
++}
++)";
++
++constexpr char kRefineShader[] = R"(
++Texture2D<float4> CurQ : register(t0);
++Texture2D<float4> PrevQ : register(t1);
++Texture2D<float2> CoarseM : register(t2);
++Texture2D<float2> CamMotion : register(t3);
++SamplerState LinearClamp : register(s0);
++RWTexture2D<float4> Refined : register(u0);
++cbuffer Params : register(b0)
++{
++    uint renderW; uint renderH; uint quarterW; uint quarterH; uint eighthW; uint eighthH;
++};
++float WindowCostQ(int2 p, float2 m, float limit)
++{
++    float sum = 0.0;
++    float2 dims = float2(float(quarterW), float(quarterH));
++    float2 off = m / 4.0;
++    for (int oy = -2; oy <= 2; ++oy)
++    {
++        for (int ox = -2; ox <= 2; ++ox)
++        {
++            int2 q = p + int2(ox, oy);
++            int2 qc = clamp(q, int2(0, 0), int2(int(quarterW) - 1, int(quarterH) - 1));
++            float4 c = CurQ.Load(uint3(uint(qc.x), uint(qc.y), 0));
++            float2 puv = (float2(float(q.x), float(q.y)) + 0.5 + off) / dims;
++            float4 pr = PrevQ.SampleLevel(LinearClamp, puv, 0);
++            sum += (abs(c.r - pr.r) + abs(c.g - pr.g) + abs(c.b - pr.b)) * 255.0;
++        }
++        if (sum / 25.0 >= limit) return sum / 25.0;
++    }
++    return sum / 25.0;
++}
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= quarterW || id.y >= quarterH) return;
++    int2 p = int2(int(id.x), int(id.y));
++    uint cx = min(id.x * 4 + 2, renderW - 1);
++    uint cy = min(id.y * 4 + 2, renderH - 1);
++    float2 m0 = CamMotion.Load(uint3(cx, cy, 0));
++    if (isnan(m0.x) || isnan(m0.y) || isinf(m0.x) || isinf(m0.y))
++    {
++        Refined[id.xy] = float4(0, 0, 0, 0);
++        return;
++    }
++    float base = WindowCostQ(p, m0, 3.402823466e+38);
++    if (base <= 15.0)
++    {
++        Refined[id.xy] = float4(0, 0, 0, 0);
++        return;
++    }
++    uint ex = min(id.x / 2, eighthW - 1);
++    uint ey = min(id.y / 2, eighthH - 1);
++    float2 m = CoarseM.Load(uint3(ex, ey, 0));
++    float bestC = WindowCostQ(p, m, 3.402823466e+38);
++    for (int round = 0; round < 3; ++round)
++    {
++        float step = round == 0 ? 4.0 : (round == 1 ? 2.0 : 1.0);
++        float2 bestM = m;
++        for (int oy = -1; oy <= 1; ++oy)
++        {
++            for (int ox = -1; ox <= 1; ++ox)
++            {
++                float2 cand = m + float2(float(ox) * step, float(oy) * step);
++                float c = WindowCostQ(p, cand, bestC);
++                if (c < bestC)
++                {
++                    bestC = c;
++                    bestM = cand;
++                }
++            }
++        }
++        m = bestM;
++    }
++    float use = 0.0;
++    if (bestC < 0.6 * base - 9.0)
++    {
++        use = 1.0;
++    }
++    Refined[id.xy] = float4(m, use, 0.0);
++}
++)";
++
++constexpr char kFilterShader[] = R"(
++Texture2D<float4> Refined : register(t0);
++RWTexture2D<float4> Filtered : register(u0);
++cbuffer Params : register(b0)
++{
++    uint renderW; uint renderH; uint quarterW; uint quarterH; uint eighthW; uint eighthH;
++};
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= quarterW || id.y >= quarterH) return;
++    int count = 0;
++    for (int oy = -2; oy <= 2; ++oy)
++    {
++        for (int ox = -2; ox <= 2; ++ox)
++        {
++            int qx = int(id.x) + ox;
++            int qy = int(id.y) + oy;
++            if (qx < 0 || qy < 0 || uint(qx) >= quarterW || uint(qy) >= quarterH) continue;
++            float4 v = Refined.Load(uint3(uint(qx), uint(qy), 0));
++            if (v.z > 0.5) ++count;
++        }
++    }
++    if (count < 13)
++    {
++        Filtered[id.xy] = float4(0, 0, 0, 0);
++        return;
++    }
++    float xs[9];
++    float ys[9];
++    int n = 0;
++    for (int jy = -1; jy <= 1; ++jy)
++    {
++        for (int jx = -1; jx <= 1; ++jx)
++        {
++            int qx = int(id.x) + jx;
++            int qy = int(id.y) + jy;
++            if (qx < 0 || qy < 0 || uint(qx) >= quarterW || uint(qy) >= quarterH) continue;
++            float4 v = Refined.Load(uint3(uint(qx), uint(qy), 0));
++            if (v.z > 0.5)
++            {
++                xs[n] = v.x;
++                ys[n] = v.y;
++                ++n;
++            }
++        }
++    }
++    if (n == 0)
++    {
++        Filtered[id.xy] = float4(0, 0, 0, 0);
++        return;
++    }
++    for (int a = 1; a < n; ++a)
++    {
++        float key = xs[a];
++        int b = a - 1;
++        while (b >= 0 && xs[b] > key)
++        {
++            xs[b + 1] = xs[b];
++            --b;
++        }
++        xs[b + 1] = key;
++    }
++    for (int c = 1; c < n; ++c)
++    {
++        float key = ys[c];
++        int d = c - 1;
++        while (d >= 0 && ys[d] > key)
++        {
++            ys[d + 1] = ys[d];
++            --d;
++        }
++        ys[d + 1] = key;
++    }
++    Filtered[id.xy] = float4(xs[n / 2], ys[n / 2], 1.0, 0.0);
++}
++)";
++
++constexpr char kUpscaleShader[] = R"(
++Texture2D<float4> Filtered : register(t0);
++Texture2D<float2> OrigMotion : register(t1);
++RWTexture2D<float2> Out : register(u0);
++cbuffer Params : register(b0)
++{
++    uint renderW; uint renderH; uint quarterW; uint quarterH; uint eighthW; uint eighthH;
++};
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= renderW || id.y >= renderH) return;
++    uint qx = min(id.x / 4, quarterW - 1);
++    uint qy = min(id.y / 4, quarterH - 1);
++    float4 f = Filtered.Load(uint3(qx, qy, 0));
++    float2 o = OrigMotion.Load(uint3(id.x, id.y, 0));
++    bool bad = isnan(o.x) || isnan(o.y) || isinf(o.x) || isinf(o.y);
++    float2 result = (f.z > 0.5 && !bad) ? f.xy : o;
++    Out[id.xy] = result;
++}
++)";
++
++using CompileFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*,
++                                   ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**,
++                                   ID3DBlob**);
++
++CompileFn D3DCompile() {
++  static CompileFn fn = [] {
++    HMODULE mod = LoadLibraryW(L"d3dcompiler_47.dll");
++    return mod ? reinterpret_cast<CompileFn>(GetProcAddress(mod, "D3DCompile")) : nullptr;
++  }();
++  return fn;
++}
++
++uint32_t Groups(uint32_t size) { return (size + kThreads - 1) / kThreads; }
++
++void Barrier(ID3D12GraphicsCommandList* list, ID3D12Resource* res,
++             D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
++  if (before == after) return;
++  D3D12_RESOURCE_BARRIER barrier = {};
++  barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++  barrier.Transition.pResource = res;
++  barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++  barrier.Transition.StateBefore = before;
++  barrier.Transition.StateAfter = after;
++  list->ResourceBarrier(1, &barrier);
++}
++
++ComPtr<ID3D12Resource> MakeTexture(ID3D12Device* device, uint32_t width, uint32_t height,
++                                   DXGI_FORMAT format) {
++  D3D12_HEAP_PROPERTIES heap = {};
++  heap.Type = D3D12_HEAP_TYPE_DEFAULT;
++  D3D12_RESOURCE_DESC desc = {};
++  desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++  desc.Width = width;
++  desc.Height = height;
++  desc.DepthOrArraySize = 1;
++  desc.MipLevels = 1;
++  desc.Format = format;
++  desc.SampleDesc.Count = 1;
++  desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++  ComPtr<ID3D12Resource> tex;
++  if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
++                                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                                             nullptr, IID_PPV_ARGS(&tex)))) {
++    return nullptr;
++  }
++  return tex;
++}
++
++ComPtr<ID3D12PipelineState> MakePso(ID3D12Device* device, ID3D12RootSignature* root,
++                                    const char* source, const char* name) {
++  CompileFn compile = D3DCompile();
++  if (!compile) return nullptr;
++  ComPtr<ID3DBlob> code, errors;
++  if (FAILED(compile(source, std::strlen(source), name, nullptr, nullptr, "main", "cs_5_0",
++                     D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors))) {
++    return nullptr;
++  }
++  D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
++  desc.pRootSignature = root;
++  desc.CS.pShaderBytecode = code->GetBufferPointer();
++  desc.CS.BytecodeLength = code->GetBufferSize();
++  ComPtr<ID3D12PipelineState> pso;
++  if (FAILED(device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso)))) return nullptr;
++  return pso;
++}
++
++}  // namespace
++
++void ObjectMotion::Fail(const char* what) {
++  failed_ = true;
++  if (error_.empty()) error_ = what;
++}
++
++bool ObjectMotion::Ensure(const ObjectMotionInput& input) {
++  if (device_.Get() != input.device) {
++    device_.Reset();
++    root_.Reset();
++    heap_.Reset();
++    for (auto& pso : pso_) pso.Reset();
++    for (auto& tex : quarter_) tex.Reset();
++    for (auto& tex : eighth_) tex.Reset();
++    coarse_.Reset();
++    refined_.Reset();
++    filtered_.Reset();
++    output_.Reset();
++    retired_.clear();
++    width_ = height_ = 0;
++    quarterW_ = quarterH_ = eighthW_ = eighthH_ = 0;
++    ping_ = 0;
++    slice_ = 0;
++    has_prev_ = false;
++    failed_ = false;
++    error_.clear();
++    device_ = input.device;
++  }
++  ID3D12Device* device = device_.Get();
++  if (!root_) {
++    D3D12_DESCRIPTOR_RANGE srv_range = {};
++    srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
++    srv_range.NumDescriptors = 4;
++    srv_range.BaseShaderRegister = 0;
++    srv_range.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
++    D3D12_DESCRIPTOR_RANGE uav_range = {};
++    uav_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
++    uav_range.NumDescriptors = 1;
++    uav_range.BaseShaderRegister = 0;
++    uav_range.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
++    D3D12_ROOT_PARAMETER params[3] = {};
++    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
++    params[0].Constants.ShaderRegister = 0;
++    params[0].Constants.Num32BitValues = 6;
++    params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++    params[1].DescriptorTable.NumDescriptorRanges = 1;
++    params[1].DescriptorTable.pDescriptorRanges = &srv_range;
++    params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++    params[2].DescriptorTable.NumDescriptorRanges = 1;
++    params[2].DescriptorTable.pDescriptorRanges = &uav_range;
++    params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    D3D12_STATIC_SAMPLER_DESC sampler = {};
++    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
++    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++    sampler.MaxLOD = FLT_MAX;
++    sampler.ShaderRegister = 0;
++    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    D3D12_ROOT_SIGNATURE_DESC rs_desc = {};
++    rs_desc.NumParameters = 3;
++    rs_desc.pParameters = params;
++    rs_desc.NumStaticSamplers = 1;
++    rs_desc.pStaticSamplers = &sampler;
++    ComPtr<ID3DBlob> blob, errors;
++    if (FAILED(D3D12SerializeRootSignature(&rs_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob,
++                                           &errors)) ||
++        FAILED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
++                                            IID_PPV_ARGS(&root_)))) {
++      root_.Reset();
++      Fail("object motion: cannot create root signature");
++      return false;
++    }
++  }
++  if (!D3DCompile()) {
++    Fail("object motion: d3dcompiler_47.dll not found");
++    return false;
++  }
++  static const char* kSources[kPassCount] = {kDown4Shader, kDown2Shader, kCoarseShader,
++                                             kRefineShader, kFilterShader, kUpscaleShader};
++  static const char* kNames[kPassCount] = {"gow2_object_down4", "gow2_object_down2",
++                                           "gow2_object_coarse", "gow2_object_refine",
++                                           "gow2_object_filter", "gow2_object_upscale"};
++  for (uint32_t i = 0; i < kPassCount; ++i) {
++    if (!pso_[i]) {
++      pso_[i] = MakePso(device, root_.Get(), kSources[i], kNames[i]);
++      if (!pso_[i]) {
++        Fail("object motion: cannot create pipeline state");
++        return false;
++      }
++    }
++  }
++  if (!heap_) {
++    D3D12_DESCRIPTOR_HEAP_DESC hd = {};
++    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++    hd.NumDescriptors = kSlices * kDescsPerSlice;
++    hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
++    if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap_)))) {
++      Fail("object motion: cannot create descriptor heap");
++      return false;
++    }
++    descriptor_inc_ =
++        device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++  }
++  return true;
++}
++
++bool ObjectMotion::EnsureTextures(ID3D12Device* device, uint32_t width, uint32_t height,
++                                  uint64_t submission) {
++  if (output_ && width_ == width && height_ == height) return true;
++  if (output_) {
++    if (quarter_[0]) retired_.emplace_back(submission, quarter_[0]);
++    if (quarter_[1]) retired_.emplace_back(submission, quarter_[1]);
++    if (eighth_[0]) retired_.emplace_back(submission, eighth_[0]);
++    if (eighth_[1]) retired_.emplace_back(submission, eighth_[1]);
++    if (coarse_) retired_.emplace_back(submission, coarse_);
++    if (refined_) retired_.emplace_back(submission, refined_);
++    if (filtered_) retired_.emplace_back(submission, filtered_);
++    retired_.emplace_back(submission, output_);
++    quarter_[0].Reset();
++    quarter_[1].Reset();
++    eighth_[0].Reset();
++    eighth_[1].Reset();
++    coarse_.Reset();
++    refined_.Reset();
++    filtered_.Reset();
++    output_.Reset();
++    width_ = height_ = 0;
++    ping_ = 0;
++    has_prev_ = false;
++  }
++  const uint32_t qw = (width + 3) / 4, qh = (height + 3) / 4;
++  const uint32_t ew = (qw + 1) / 2, eh = (qh + 1) / 2;
++  quarter_[0] = MakeTexture(device, qw, qh, DXGI_FORMAT_R8G8B8A8_UNORM);
++  quarter_[1] = MakeTexture(device, qw, qh, DXGI_FORMAT_R8G8B8A8_UNORM);
++  eighth_[0] = MakeTexture(device, ew, eh, DXGI_FORMAT_R8G8B8A8_UNORM);
++  eighth_[1] = MakeTexture(device, ew, eh, DXGI_FORMAT_R8G8B8A8_UNORM);
++  coarse_ = MakeTexture(device, ew, eh, DXGI_FORMAT_R16G16_FLOAT);
++  refined_ = MakeTexture(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
++  filtered_ = MakeTexture(device, qw, qh, DXGI_FORMAT_R16G16B16A16_FLOAT);
++  output_ = MakeTexture(device, width, height, DXGI_FORMAT_R16G16_FLOAT);
++  if (!quarter_[0] || !quarter_[1] || !eighth_[0] || !eighth_[1] || !coarse_ || !refined_ ||
++      !filtered_ || !output_) {
++    quarter_[0].Reset();
++    quarter_[1].Reset();
++    eighth_[0].Reset();
++    eighth_[1].Reset();
++    coarse_.Reset();
++    refined_.Reset();
++    filtered_.Reset();
++    output_.Reset();
++    if (error_.empty()) error_ = "object motion: cannot create textures";
++    return false;
++  }
++  width_ = width;
++  height_ = height;
++  quarterW_ = qw;
++  quarterH_ = qh;
++  eighthW_ = ew;
++  eighthH_ = eh;
++  ping_ = 0;
++  has_prev_ = false;
++  return true;
++}
++
++void ObjectMotion::PassHandles(uint32_t slice, uint32_t pass,
++                               D3D12_CPU_DESCRIPTOR_HANDLE* srv_cpu,
++                               D3D12_GPU_DESCRIPTOR_HANDLE* srv_gpu,
++                               D3D12_CPU_DESCRIPTOR_HANDLE* uav_cpu,
++                               D3D12_GPU_DESCRIPTOR_HANDLE* uav_gpu) {
++  const uint64_t base =
++      (uint64_t)(slice % kSlices) * kDescsPerSlice + (uint64_t)pass * kDescsPerPass;
++  *srv_cpu = heap_->GetCPUDescriptorHandleForHeapStart();
++  srv_cpu->ptr += base * descriptor_inc_;
++  *srv_gpu = heap_->GetGPUDescriptorHandleForHeapStart();
++  srv_gpu->ptr += base * descriptor_inc_;
++  *uav_cpu = heap_->GetCPUDescriptorHandleForHeapStart();
++  uav_cpu->ptr += (base + 4) * descriptor_inc_;
++  *uav_gpu = heap_->GetGPUDescriptorHandleForHeapStart();
++  uav_gpu->ptr += (base + 4) * descriptor_inc_;
++}
++
++void ObjectMotion::FillSrvs(D3D12_CPU_DESCRIPTOR_HANDLE base, ID3D12Resource* const srvs[4],
++                            const DXGI_FORMAT formats[4]) {
++  for (uint32_t i = 0; i < 4; ++i) {
++    D3D12_CPU_DESCRIPTOR_HANDLE at = base;
++    at.ptr += (uint64_t)i * descriptor_inc_;
++    D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
++    desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    desc.Texture2D.MipLevels = 1;
++    if (srvs[i]) {
++      desc.Format = formats[i];
++      device_->CreateShaderResourceView(srvs[i], &desc, at);
++    } else {
++      desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++      device_->CreateShaderResourceView(nullptr, &desc, at);
++    }
++  }
++}
++
++void ObjectMotion::FillUav(D3D12_CPU_DESCRIPTOR_HANDLE at, ID3D12Resource* uav,
++                           DXGI_FORMAT format) {
++  D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
++  desc.Format = format;
++  desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
++  device_->CreateUnorderedAccessView(uav, nullptr, &desc, at);
++}
++
++void ObjectMotion::RunPass(ID3D12GraphicsCommandList* list, uint32_t pass, uint32_t slice,
++                           ID3D12Resource* const srvs[4], const DXGI_FORMAT formats[4],
++                           ID3D12Resource* uav, DXGI_FORMAT uav_format, uint32_t dispatch_w,
++                           uint32_t dispatch_h) {
++  D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu, uav_cpu;
++  D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, uav_gpu;
++  PassHandles(slice, pass, &srv_cpu, &srv_gpu, &uav_cpu, &uav_gpu);
++  FillSrvs(srv_cpu, srvs, formats);
++  FillUav(uav_cpu, uav, uav_format);
++  Barrier(list, uav, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++          D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++  list->SetPipelineState(pso_[pass].Get());
++  const uint32_t dims[6] = {width_, height_, quarterW_, quarterH_, eighthW_, eighthH_};
++  list->SetComputeRoot32BitConstants(0, 6, dims, 0);
++  list->SetComputeRootDescriptorTable(1, srv_gpu);
++  list->SetComputeRootDescriptorTable(2, uav_gpu);
++  list->Dispatch(Groups(dispatch_w), Groups(dispatch_h), 1);
++  Barrier(list, uav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++}
++
++ID3D12Resource* ObjectMotion::Refine(const ObjectMotionInput& input) {
++  if (!input.device || !input.list || !input.color || !input.motion || input.width == 0 ||
++      input.height == 0) {
++    return nullptr;
++  }
++  if (failed_) return nullptr;
++  if (!Ensure(input)) return nullptr;
++  if (!EnsureTextures(input.device, input.width, input.height, input.submission)) return nullptr;
++  ID3D12DescriptorHeap* heaps[1] = {heap_.Get()};
++  input.list->SetDescriptorHeaps(1, heaps);
++  input.list->SetComputeRootSignature(root_.Get());
++  const uint32_t slice = slice_++;
++  const int cur = ping_, prev = 1 - ping_;
++  {
++    ID3D12Resource* srvs[4] = {input.color, nullptr, nullptr, nullptr};
++    const DXGI_FORMAT fmts[4] = {input.color_view_format, DXGI_FORMAT_UNKNOWN,
++                                 DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN};
++    RunPass(input.list, 0, slice, srvs, fmts, quarter_[cur].Get(),
++            DXGI_FORMAT_R8G8B8A8_UNORM, quarterW_, quarterH_);
++  }
++  {
++    ID3D12Resource* srvs[4] = {quarter_[cur].Get(), nullptr, nullptr, nullptr};
++    const DXGI_FORMAT fmts[4] = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN,
++                                 DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN};
++    RunPass(input.list, 1, slice, srvs, fmts, eighth_[cur].Get(),
++            DXGI_FORMAT_R8G8B8A8_UNORM, eighthW_, eighthH_);
++  }
++  if (input.reset || !has_prev_) {
++    ping_ = prev;
++    has_prev_ = true;
++    return nullptr;
++  }
++  {
++    ID3D12Resource* srvs[4] = {eighth_[cur].Get(), eighth_[prev].Get(), nullptr, nullptr};
++    const DXGI_FORMAT fmts[4] = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
++                                 DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN};
++    RunPass(input.list, 2, slice, srvs, fmts, coarse_.Get(), DXGI_FORMAT_R16G16_FLOAT,
++            eighthW_, eighthH_);
++  }
++  {
++    ID3D12Resource* srvs[4] = {quarter_[cur].Get(), quarter_[prev].Get(), coarse_.Get(),
++                               input.motion};
++    const DXGI_FORMAT fmts[4] = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
++                                 DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16G16_FLOAT};
++    RunPass(input.list, 3, slice, srvs, fmts, refined_.Get(),
++            DXGI_FORMAT_R16G16B16A16_FLOAT, quarterW_, quarterH_);
++  }
++  {
++    ID3D12Resource* srvs[4] = {refined_.Get(), nullptr, nullptr, nullptr};
++    const DXGI_FORMAT fmts[4] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_UNKNOWN,
++                                 DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN};
++    RunPass(input.list, 4, slice, srvs, fmts, filtered_.Get(),
++            DXGI_FORMAT_R16G16B16A16_FLOAT, quarterW_, quarterH_);
++  }
++  {
++    ID3D12Resource* srvs[4] = {filtered_.Get(), input.motion, nullptr, nullptr};
++    const DXGI_FORMAT fmts[4] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT,
++                                 DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN};
++    RunPass(input.list, 5, slice, srvs, fmts, output_.Get(), DXGI_FORMAT_R16G16_FLOAT,
++            width_, height_);
++  }
++  ping_ = prev;
++  has_prev_ = true;
++  return output_.Get();
++}
++
++void ObjectMotion::RetireCompleted(uint64_t completed_submission) {
++  for (auto it = retired_.begin(); it != retired_.end();) {
++    if (it->first <= completed_submission) {
++      it = retired_.erase(it);
++    } else {
++      ++it;
++    }
++  }
++}
++
++}  // namespace rex::graphics::d3d12::gow2
+diff --git a/src/graphics/d3d12/gow2_upscale.cpp b/src/graphics/d3d12/gow2_upscale.cpp
+index 07c7085..a5e2370 100644
+--- a/src/graphics/d3d12/gow2_upscale.cpp
++++ b/src/graphics/d3d12/gow2_upscale.cpp
+@@ -18,6 +18,7 @@
+ #include <rex/graphics/d3d12/gow2_dlss.h>
+ #include <rex/graphics/d3d12/gow2_fsr.h>
+ #include <rex/graphics/d3d12/gow2_nr.h>
++#include <rex/graphics/d3d12/gow2_object_motion.h>
+ #include <rex/graphics/d3d12/gow2_framegen.h>
+ #include <rex/graphics/d3d12/gow2_temporal.h>
+ #include <rex/graphics/d3d12/texture_cache.h>
+@@ -37,6 +38,10 @@ REXCVAR_DEFINE_INT32(gow2_mv_debug, 0, "gfx",
+ REXCVAR_DEFINE_BOOL(gow2_upscale_typed_copy, false, "gfx",
+                     "Give FSR the same typed copy of the frame that DLSS always reads (debug: "
+                     "exercises the DLSS input path on any GPU)");
++REXCVAR_DEFINE_BOOL(gow2_fg_object_motion, true, "gfx",
++                    "Frame generation: estimate how characters move by comparing frames (the game "
++                    "only gives camera motion); off = camera motion only, characters show a double "
++                    "image");
+ 
+ REXCVAR_DECLARE(int32_t, gow2_vp_register);
+ REXCVAR_DECLARE(int32_t, gow2_campos_register);
+@@ -172,6 +177,8 @@ struct Gpu {
+   uint32_t last_frame = 0;
+   bool dlss_failed = false;
+   bool fsr_failed = false;
++  ObjectMotion object_motion;
++  bool object_motion_ran = false;
+ };
+ Gpu g;
+ constexpr uint32_t kSlices = 8;
+@@ -436,6 +443,41 @@ void MarkBackendFailed(int job_backend) {
+     g.fsr_failed = true;
+ }
+ 
++void LogObjectMotionOnce(bool refined) {
++  static bool logged_ok = false;
++  static bool logged_error = false;
++  if (refined && !logged_ok) {
++    logged_ok = true;
++    REXGPU_INFO("frame generation: character motion estimated from the image");
++  }
++  if (!logged_error && !g.object_motion.error().empty()) {
++    logged_error = true;
++    REXGPU_WARN("frame generation: {}, using camera motion only", g.object_motion.error());
++  }
++}
++
++// Frame generation doubles moving characters when it only gets the camera's motion.
++ID3D12Resource* FrameGenerationMotion(ID3D12GraphicsCommandList* list, const Job& j) {
++  if (!REXCVAR_GET(gow2_fg_object_motion)) {
++    g.object_motion_ran = false;
++    return j.mv;
++  }
++  ObjectMotionInput input = {};
++  input.device = g.device.Get();
++  input.list = list;
++  input.color = j.color.Get();
++  input.color_view_format = j.color_format;
++  input.motion = j.mv;
++  input.width = j.rw;
++  input.height = j.rh;
++  input.reset = j.reset || !g.object_motion_ran;
++  input.submission = j.submission;
++  ID3D12Resource* refined = g.object_motion.Refine(input);
++  g.object_motion_ran = true;
++  LogObjectMotionOnce(refined != nullptr);
++  return refined ? refined : j.mv;
++}
++
+ void RunJob(ID3D12GraphicsCommandList* list, void* user) {
+   Job& j = *static_cast<Job*>(user);
+   const D3D12_RESOURCE_STATES kSrv =
+@@ -541,9 +583,10 @@ void RunJob(ID3D12GraphicsCommandList* list, void* user) {
+     Barrier(list, j.out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+     if (GetFrameGeneration().enabled()) {
+-      GetFrameGeneration().Prepare(list, j.frame_id, j.depth.Get(), j.mv, j.rw, j.rh, j.jx,
+-                                   j.jy, 16.7f, j.cam_near, j.cam_far, j.fov_y, j.reset,
+-                                   j.submission);
++      ID3D12Resource* fg_motion = FrameGenerationMotion(list, j);
++      GetFrameGeneration().Prepare(list, j.frame_id, j.depth.Get(), fg_motion, j.rw, j.rh,
++                                   j.jx, j.jy, 16.7f, j.cam_near, j.cam_far, j.fov_y,
++                                   j.reset, j.submission);
+     }
+   }
+ }
+@@ -720,6 +763,7 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+   }
+   FsrRetireCompleted(cp.GetCompletedSubmission());
+   GetFrameGeneration().RetireCompleted(cp.GetCompletedSubmission());
++  g.object_motion.RetireCompleted(cp.GetCompletedSubmission());
+   // This frame's depth; the next frame starts with none.
+   ComPtr<ID3D12Resource> frame_depth = std::move(g.depth_tex);
+   g.depth_tex.Reset();
+diff --git a/tests/unit/graphics/gow2_object_motion_warp_test.cpp b/tests/unit/graphics/gow2_object_motion_warp_test.cpp
+new file mode 100644
+index 0000000..7fe3d5c
+--- /dev/null
++++ b/tests/unit/graphics/gow2_object_motion_warp_test.cpp
+@@ -0,0 +1,554 @@
++// WARP functional test for rex::graphics::d3d12::gow2::ObjectMotion.
++// Builds with: clang++ -std=c++20 -O1 -Iinclude <module> <this file> -ld3d12 -ldxgi ...
++#include <rex/graphics/d3d12/gow2_object_motion.h>
++
++#include <windows.h>
++
++#include <d3d12.h>
++#include <dxgi1_4.h>
++#include <wrl/client.h>
++
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <vector>
++
++using Microsoft::WRL::ComPtr;
++using rex::graphics::d3d12::gow2::ObjectMotion;
++using rex::graphics::d3d12::gow2::ObjectMotionInput;
++
++namespace {
++
++uint32_t Hash2(uint32_t x, uint32_t y, uint32_t seed) {
++  uint32_t h = seed + x * 374761393u + y * 668265263u;
++  h = (h ^ (h >> 13)) * 1274126177u;
++  return h ^ (h >> 16);
++}
++
++uint16_t FloatToHalf(float f) {
++  uint32_t b;
++  std::memcpy(&b, &f, 4);
++  uint32_t sign = (b >> 16) & 0x8000u;
++  if ((b & 0x7FFFFFFFu) == 0) return (uint16_t)sign;
++  int exp = (int)((b >> 23) & 0xFFu) - 112;
++  uint32_t mant = b & 0x7FFFFFu;
++  if (exp >= 31) return (uint16_t)(sign | 0x7BFFu);
++  if (exp <= 0) return (uint16_t)sign;
++  return (uint16_t)(sign | ((uint32_t)exp << 10) | (mant >> 13));
++}
++
++float HalfToFloat(uint16_t h) {
++  uint32_t sign = ((uint32_t)h & 0x8000u) << 16;
++  int exp = (h >> 10) & 0x1F;
++  uint32_t mant = h & 0x3FFu;
++  uint32_t f;
++  if (exp == 0) {
++    if (mant == 0) {
++      f = sign;
++    } else {
++      exp = 1;
++      while ((mant & 0x400u) == 0) {
++        mant <<= 1;
++        --exp;
++      }
++      mant &= 0x3FFu;
++      f = sign | ((uint32_t)(exp + 112) << 23) | (mant << 13);
++    }
++  } else if (exp == 31) {
++    f = sign | 0x7F800000u | (mant << 13);
++  } else {
++    f = sign | ((uint32_t)(exp + 112) << 23) | (mant << 13);
++  }
++  float out;
++  std::memcpy(&out, &f, 4);
++  return out;
++}
++
++struct Ctx {
++  ComPtr<ID3D12Device> dev;
++  ComPtr<ID3D12CommandQueue> queue;
++  ComPtr<ID3D12CommandAllocator> alloc;
++  ComPtr<ID3D12GraphicsCommandList> list;
++  ComPtr<ID3D12Fence> fence;
++  HANDLE event = nullptr;
++  uint64_t fence_val = 0;
++  ComPtr<ID3D12InfoQueue> iq;
++  bool have_iq = false;
++};
++
++void Barrier(Ctx& c, ID3D12Resource* res, D3D12_RESOURCE_STATES before,
++             D3D12_RESOURCE_STATES after) {
++  if (before == after) return;
++  D3D12_RESOURCE_BARRIER b = {};
++  b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++  b.Transition.pResource = res;
++  b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++  b.Transition.StateBefore = before;
++  b.Transition.StateAfter = after;
++  c.list->ResourceBarrier(1, &b);
++}
++
++bool Execute(Ctx& c) {
++  if (FAILED(c.list->Close())) return false;
++  ID3D12CommandList* lists[1] = {c.list.Get()};
++  c.queue->ExecuteCommandLists(1, lists);
++  if (FAILED(c.queue->Signal(c.fence.Get(), ++c.fence_val))) return false;
++  if (c.fence->GetCompletedValue() < c.fence_val) {
++    if (FAILED(c.fence->SetEventOnCompletion(c.fence_val, c.event))) return false;
++    WaitForSingleObject(c.event, INFINITE);
++  }
++  if (FAILED(c.alloc->Reset())) return false;
++  if (FAILED(c.list->Reset(c.alloc.Get(), nullptr))) return false;
++  return true;
++}
++
++bool CheckInfoQueue(Ctx& c, const char* where, bool& ok) {
++  if (!c.have_iq) return true;
++  bool clean = true;
++  UINT n = c.iq->GetNumStoredMessages();
++  for (UINT i = 0; i < n; ++i) {
++    SIZE_T len = 0;
++    if (FAILED(c.iq->GetMessage(i, nullptr, &len)) || len == 0) continue;
++    std::vector<char> buf(len);
++    D3D12_MESSAGE* m = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
++    if (FAILED(c.iq->GetMessage(i, m, &len))) continue;
++    if (m->Severity == D3D12_MESSAGE_SEVERITY_ERROR ||
++        m->Severity == D3D12_MESSAGE_SEVERITY_CORRUPTION) {
++      std::printf("  D3D12 %s tras %s: %.*s\n",
++                  m->Severity == D3D12_MESSAGE_SEVERITY_CORRUPTION ? "CORRUPTION" : "ERROR",
++                  where, (int)m->DescriptionByteLength, m->pDescription);
++      clean = false;
++    }
++  }
++  c.iq->ClearStoredMessages();
++  if (!clean) ok = false;
++  return clean;
++}
++
++ComPtr<ID3D12Resource> MakeTexture(Ctx& c, uint32_t w, uint32_t h, DXGI_FORMAT fmt) {
++  D3D12_HEAP_PROPERTIES hp = {};
++  hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++  D3D12_RESOURCE_DESC d = {};
++  d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++  d.Width = w;
++  d.Height = h;
++  d.DepthOrArraySize = 1;
++  d.MipLevels = 1;
++  d.Format = fmt;
++  d.SampleDesc.Count = 1;
++  ComPtr<ID3D12Resource> r;
++  if (FAILED(c.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d,
++                                             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
++                                             IID_PPV_ARGS(&r)))) {
++    return nullptr;
++  }
++  return r;
++}
++
++bool UploadTexture(Ctx& c, ID3D12Resource* tex, uint32_t w, uint32_t h, uint32_t bpp,
++                   const void* data) {
++  D3D12_RESOURCE_DESC desc = tex->GetDesc();
++  D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
++  UINT rows = 0;
++  UINT64 row_bytes = 0, total = 0;
++  c.dev->GetCopyableFootprints(&desc, 0, 1, 0, &fp, &rows, &row_bytes, &total);
++  if (total == 0) return false;
++  D3D12_HEAP_PROPERTIES hp = {};
++  hp.Type = D3D12_HEAP_TYPE_UPLOAD;
++  D3D12_RESOURCE_DESC bd = {};
++  bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++  bd.Width = total;
++  bd.Height = 1;
++  bd.DepthOrArraySize = 1;
++  bd.MipLevels = 1;
++  bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++  bd.SampleDesc.Count = 1;
++  ComPtr<ID3D12Resource> up;
++  if (FAILED(c.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
++                                             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
++                                             IID_PPV_ARGS(&up)))) {
++    return false;
++  }
++  void* pv = nullptr;
++  D3D12_RANGE range = {};
++  if (FAILED(up->Map(0, &range, &pv))) return false;
++  uint8_t* map = static_cast<uint8_t*>(pv);
++  const uint8_t* src = static_cast<const uint8_t*>(data);
++  for (UINT r = 0; r < rows; ++r) {
++    std::memcpy(map + (size_t)fp.Footprint.RowPitch * r, src + (size_t)w * bpp * r,
++                (size_t)w * bpp);
++  }
++  up->Unmap(0, nullptr);
++  D3D12_TEXTURE_COPY_LOCATION dst = {};
++  dst.pResource = tex;
++  dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++  D3D12_TEXTURE_COPY_LOCATION srcL = {};
++  srcL.pResource = up.Get();
++  srcL.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++  srcL.PlacedFootprint.Offset = 0;
++  srcL.PlacedFootprint.Footprint = fp.Footprint;
++  c.list->CopyTextureRegion(&dst, 0, 0, 0, &srcL, nullptr);
++  // Ejecuta y espera aqui: el upload puede liberarse al volver.
++  c.list->Close();
++  ID3D12CommandList* lists[1] = {c.list.Get()};
++  c.queue->ExecuteCommandLists(1, lists);
++  c.queue->Signal(c.fence.Get(), ++c.fence_val);
++  if (c.fence->GetCompletedValue() < c.fence_val) {
++    c.fence->SetEventOnCompletion(c.fence_val, c.event);
++    WaitForSingleObject(c.event, INFINITE);
++  }
++  c.alloc->Reset();
++  c.list->Reset(c.alloc.Get(), nullptr);
++  return true;
++}
++
++bool ReadMotion(Ctx& c, ID3D12Resource* tex, uint32_t w, uint32_t h,
++                std::vector<float>& out) {
++  D3D12_RESOURCE_DESC desc = tex->GetDesc();
++  D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
++  UINT rows = 0;
++  UINT64 row_bytes = 0, total = 0;
++  c.dev->GetCopyableFootprints(&desc, 0, 1, 0, &fp, &rows, &row_bytes, &total);
++  if (total == 0) return false;
++  D3D12_HEAP_PROPERTIES hp = {};
++  hp.Type = D3D12_HEAP_TYPE_READBACK;
++  D3D12_RESOURCE_DESC bd = {};
++  bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++  bd.Width = total;
++  bd.Height = 1;
++  bd.DepthOrArraySize = 1;
++  bd.MipLevels = 1;
++  bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++  bd.SampleDesc.Count = 1;
++  ComPtr<ID3D12Resource> rb;
++  if (FAILED(c.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
++                                             D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
++                                             IID_PPV_ARGS(&rb)))) {
++    return false;
++  }
++  Barrier(c, tex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++          D3D12_RESOURCE_STATE_COPY_SOURCE);
++  D3D12_TEXTURE_COPY_LOCATION dst = {};
++  dst.pResource = rb.Get();
++  dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++  dst.PlacedFootprint.Offset = 0;
++  dst.PlacedFootprint.Footprint = fp.Footprint;
++  D3D12_TEXTURE_COPY_LOCATION srcL = {};
++  srcL.pResource = tex;
++  srcL.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++  c.list->CopyTextureRegion(&dst, 0, 0, 0, &srcL, nullptr);
++  if (!Execute(c)) return false;
++  void* pv = nullptr;
++  D3D12_RANGE range = {0, (SIZE_T)total};
++  if (FAILED(rb->Map(0, &range, &pv))) return false;
++  const uint8_t* map = static_cast<const uint8_t*>(pv);
++  out.resize((size_t)w * h * 2);
++  const size_t row_pitch = fp.Footprint.RowPitch;
++  for (uint32_t y = 0; y < rows && y < h; ++y) {
++    const uint16_t* row = reinterpret_cast<const uint16_t*>(map + (size_t)y * row_pitch);
++    for (uint32_t x = 0; x < w; ++x) {
++      out[((size_t)y * w + x) * 2 + 0] = HalfToFloat(row[x * 2 + 0]);
++      out[((size_t)y * w + x) * 2 + 1] = HalfToFloat(row[x * 2 + 1]);
++    }
++  }
++  D3D12_RANGE empty = {};
++  rb->Unmap(0, &empty);
++  Barrier(c, tex, D3D12_RESOURCE_STATE_COPY_SOURCE,
++          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++  return Execute(c);
++}
++
++struct Images {
++  std::vector<uint8_t> color;
++  std::vector<uint16_t> motion;
++};
++
++Images BuildFrame(uint32_t w, uint32_t h, uint32_t bg_seed, int sq_x, int sq_y, uint32_t sq_s,
++                  uint32_t sq_seed, float mv_x, float mv_y) {
++  Images img;
++  img.color.resize((size_t)w * h * 4);
++  img.motion.resize((size_t)w * h * 2);
++  uint16_t hx = FloatToHalf(mv_x), hy = FloatToHalf(mv_y);
++  for (uint32_t y = 0; y < h; ++y) {
++    for (uint32_t x = 0; x < w; ++x) {
++      uint32_t hsh;
++      if (sq_s > 0 && x >= (uint32_t)sq_x && y >= (uint32_t)sq_y && x < (uint32_t)(sq_x + sq_s) &&
++          y < (uint32_t)(sq_y + sq_s)) {
++        hsh = Hash2((x - (uint32_t)sq_x) / 8, (y - (uint32_t)sq_y) / 8, sq_seed);
++      } else {
++        hsh = Hash2(x / 8, y / 8, bg_seed);
++      }
++      uint8_t* px = &img.color[((size_t)y * w + x) * 4];
++      px[0] = (uint8_t)(hsh & 0xFFu);
++      px[1] = (uint8_t)((hsh >> 8) & 0xFFu);
++      px[2] = (uint8_t)((hsh >> 16) & 0xFFu);
++      px[3] = 255;
++      img.motion[((size_t)y * w + x) * 2 + 0] = hx;
++      img.motion[((size_t)y * w + x) * 2 + 1] = hy;
++    }
++  }
++  return img;
++}
++
++bool Report(const char* name, double ratio, double need) {
++  bool ok = ratio >= need;
++  std::printf("  %s: %.2f%% (necesita %.2f%%) %s\n", name, ratio * 100.0, need * 100.0,
++              ok ? "OK" : "FALLO");
++  return ok;
++}
++
++bool RunFrame(Ctx& ctx, ObjectMotion& om, ID3D12Resource* color,
++              D3D12_RESOURCE_STATES& color_state, ID3D12Resource* motion,
++              D3D12_RESOURCE_STATES& motion_state, const Images& img, uint32_t w, uint32_t h,
++              bool reset, uint64_t sub, ID3D12Resource** out_res, std::vector<float>& out_vec) {
++  Barrier(ctx, color, color_state, D3D12_RESOURCE_STATE_COPY_DEST);
++  Barrier(ctx, motion, motion_state, D3D12_RESOURCE_STATE_COPY_DEST);
++  color_state = motion_state = D3D12_RESOURCE_STATE_COPY_DEST;
++  if (!UploadTexture(ctx, color, w, h, 4, img.color.data())) return false;
++  if (!UploadTexture(ctx, motion, w, h, 4, img.motion.data())) return false;
++  Barrier(ctx, color, D3D12_RESOURCE_STATE_COPY_DEST,
++          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++  Barrier(ctx, motion, D3D12_RESOURCE_STATE_COPY_DEST,
++          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++  color_state = motion_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
++  ObjectMotionInput in = {};
++  in.device = ctx.dev.Get();
++  in.list = ctx.list.Get();
++  in.color = color;
++  in.color_view_format = DXGI_FORMAT_R8G8B8A8_UNORM;
++  in.motion = motion;
++  in.width = w;
++  in.height = h;
++  in.reset = reset;
++  in.submission = sub;
++  ID3D12Resource* out = om.Refine(in);
++  if (out_res) *out_res = out;
++  if (!out) return Execute(ctx);
++  return ReadMotion(ctx, out, w, h, out_vec);
++}
++
++}  // namespace
++
++int main() {
++  bool all_ok = true;
++  ComPtr<ID3D12Debug> debug;
++  bool have_debug = SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
++  if (have_debug) {
++    debug->EnableDebugLayer();
++    std::printf("capa de depuracion D3D12: activada\n");
++  } else {
++    std::printf("aviso: sin capa de depuracion D3D12, sigo sin ella\n");
++  }
++  ComPtr<IDXGIFactory4> factory;
++  if (FAILED(CreateDXGIFactory2(have_debug ? DXGI_CREATE_FACTORY_DEBUG : 0,
++                                IID_PPV_ARGS(&factory)))) {
++    std::printf("FALLO: no hay fabrica DXGI\n");
++    return 1;
++  }
++  ComPtr<IDXGIAdapter1> warp;
++  if (FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)))) {
++    std::printf("FALLO: no hay adaptador WARP\n");
++    return 1;
++  }
++  Ctx ctx;
++  if (FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&ctx.dev)))) {
++    std::printf("FALLO: no hay dispositivo WARP\n");
++    return 1;
++  }
++  if (SUCCEEDED(ctx.dev->QueryInterface(IID_PPV_ARGS(&ctx.iq)))) ctx.have_iq = true;
++  if (!ctx.have_iq) std::printf("aviso: sin ID3D12InfoQueue, sigo sin ella\n");
++  D3D12_COMMAND_QUEUE_DESC qd = {};
++  if (FAILED(ctx.dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&ctx.queue))) ||
++      FAILED(ctx.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
++                                             IID_PPV_ARGS(&ctx.alloc))) ||
++      FAILED(ctx.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ctx.alloc.Get(),
++                                        nullptr, IID_PPV_ARGS(&ctx.list))) ||
++      FAILED(ctx.dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&ctx.fence)))) {
++    std::printf("FALLO: no hay cola de comandos\n");
++    return 1;
++  }
++  // La lista recien creada ya esta abierta para grabar; no cerrarla aqui.
++  ctx.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
++  if (!ctx.event) {
++    std::printf("FALLO: no hay evento de fence\n");
++    return 1;
++  }
++
++  ObjectMotion om;
++  uint64_t sub = 0;
++  const uint32_t kW = 640, kH = 360;
++  ComPtr<ID3D12Resource> color = MakeTexture(ctx, kW, kH, DXGI_FORMAT_R8G8B8A8_UNORM);
++  ComPtr<ID3D12Resource> motion = MakeTexture(ctx, kW, kH, DXGI_FORMAT_R16G16_FLOAT);
++  if (!color || !motion) {
++    std::printf("FALLO: no hay texturas de entrada\n");
++    return 1;
++  }
++  D3D12_RESOURCE_STATES color_state = D3D12_RESOURCE_STATE_COPY_DEST;
++  D3D12_RESOURCE_STATES motion_state = D3D12_RESOURCE_STATE_COPY_DEST;
++  ID3D12Resource* out = nullptr;
++  std::vector<float> vec;
++
++  std::printf("caso a: primer cuadro -> nullptr\n");
++  Images f1 = BuildFrame(kW, kH, 11, 120, 80, 160, 77, 0.0f, 0.0f);
++  if (!RunFrame(ctx, om, color.Get(), color_state, motion.Get(), motion_state, f1, kW, kH,
++                false, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  CheckInfoQueue(ctx, "caso a", all_ok);
++  if (out != nullptr) {
++    std::printf("  FALLO: debio devolver nullptr\n");
++    all_ok = false;
++  } else {
++    std::printf("  OK: nullptr\n");
++  }
++
++  std::printf("caso b/c: cuadrado +16,+8 entre cuadros\n");
++  Images f2 = BuildFrame(kW, kH, 11, 136, 88, 160, 77, 0.0f, 0.0f);
++  if (!RunFrame(ctx, om, color.Get(), color_state, motion.Get(), motion_state, f2, kW, kH,
++                false, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  CheckInfoQueue(ctx, "caso b", all_ok);
++  if (!out) {
++    std::printf("  FALLO: segundo cuadro devolvio nullptr\n");
++    all_ok = false;
++  } else {
++    uint32_t good = 0, total = 0;
++    for (uint32_t y = 128; y < 208; ++y) {
++      for (uint32_t x = 176; x < 256; ++x) {
++        float vx = vec[((size_t)y * kW + x) * 2 + 0];
++        float vy = vec[((size_t)y * kW + x) * 2 + 1];
++        ++total;
++        if (std::fabs(vx + 16.0f) <= 1.0f && std::fabs(vy + 8.0f) <= 1.0f) ++good;
++      }
++    }
++    if (!Report("centro del cuadrado (-16,-8)", (double)good / (double)total, 0.95)) {
++      all_ok = false;
++    }
++    good = 0;
++    total = 0;
++    for (uint32_t y = 0; y < kH; ++y) {
++      for (uint32_t x = 0; x < kW; ++x) {
++        auto dist = [](uint32_t x, uint32_t y, int rx, int ry, uint32_t s) {
++          int dx = (int)x < rx ? rx - (int)x : ((int)x >= rx + (int)s ? (int)x - rx - (int)s + 1 : 0);
++          int dy = (int)y < ry ? ry - (int)y : ((int)y >= ry + (int)s ? (int)y - ry - (int)s + 1 : 0);
++          return std::sqrt((double)dx * dx + (double)dy * dy);
++        };
++        if (dist(x, y, 120, 80, 160) < 48.0 || dist(x, y, 136, 88, 160) < 48.0) continue;
++        ++total;
++        float vx = vec[((size_t)y * kW + x) * 2 + 0];
++        float vy = vec[((size_t)y * kW + x) * 2 + 1];
++        if (vx == 0.0f && vy == 0.0f) ++good;
++      }
++    }
++    if (!Report("fondo en (0,0) exacto", (double)good / (double)total, 0.99)) all_ok = false;
++  }
++
++  std::printf("caso e: reset con historial -> nullptr\n");
++  if (!RunFrame(ctx, om, color.Get(), color_state, motion.Get(), motion_state, f2, kW, kH,
++                true, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  CheckInfoQueue(ctx, "caso e", all_ok);
++  if (out != nullptr) {
++    std::printf("  FALLO: reset debio devolver nullptr\n");
++    all_ok = false;
++  } else {
++    std::printf("  OK: nullptr\n");
++  }
++
++  std::printf("caso d: camara (-6,0), imagen +6 en x\n");
++  Images base = BuildFrame(kW, kH, 23, 0, 0, 0, 0, -6.0f, 0.0f);
++  if (!RunFrame(ctx, om, color.Get(), color_state, motion.Get(), motion_state, base, kW, kH,
++                true, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  Images shifted = base;
++  for (uint32_t y = 0; y < kH; ++y) {
++    for (uint32_t x = 0; x < kW; ++x) {
++      uint8_t* px = &shifted.color[((size_t)y * kW + x) * 4];
++      if (x >= 6) {
++        const uint8_t* q = &base.color[((size_t)y * kW + x - 6) * 4];
++        px[0] = q[0];
++        px[1] = q[1];
++        px[2] = q[2];
++        px[3] = q[3];
++      } else {
++        px[0] = px[1] = px[2] = 0;
++        px[3] = 255;
++      }
++    }
++  }
++  if (!RunFrame(ctx, om, color.Get(), color_state, motion.Get(), motion_state, shifted, kW,
++                kH, false, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  CheckInfoQueue(ctx, "caso d", all_ok);
++  if (!out) {
++    std::printf("  FALLO: devolvio nullptr\n");
++    all_ok = false;
++  } else {
++    uint32_t good = 0, total = 0;
++    for (uint32_t y = 48; y < kH - 48; ++y) {
++      for (uint32_t x = 48; x < kW - 48; ++x) {
++        ++total;
++        float vx = vec[((size_t)y * kW + x) * 2 + 0];
++        float vy = vec[((size_t)y * kW + x) * 2 + 1];
++        if (vx == -6.0f && vy == 0.0f) ++good;
++      }
++    }
++    if (!Report("interior en (-6,0) exacto", (double)good / (double)total, 0.99)) {
++      all_ok = false;
++    }
++  }
++
++  std::printf("caso f: cambio a 480x272\n");
++  const uint32_t kW2 = 480, kH2 = 272;
++  ComPtr<ID3D12Resource> color2 = MakeTexture(ctx, kW2, kH2, DXGI_FORMAT_R8G8B8A8_UNORM);
++  ComPtr<ID3D12Resource> motion2 = MakeTexture(ctx, kW2, kH2, DXGI_FORMAT_R16G16_FLOAT);
++  if (!color2 || !motion2) {
++    std::printf("  FALLO: no hay texturas 480x272\n");
++    return 1;
++  }
++  D3D12_RESOURCE_STATES color2_state = D3D12_RESOURCE_STATE_COPY_DEST;
++  D3D12_RESOURCE_STATES motion2_state = D3D12_RESOURCE_STATE_COPY_DEST;
++  Images g1 = BuildFrame(kW2, kH2, 31, 60, 50, 120, 91, 0.0f, 0.0f);
++  if (!RunFrame(ctx, om, color2.Get(), color2_state, motion2.Get(), motion2_state, g1, kW2,
++                kH2, false, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  CheckInfoQueue(ctx, "caso f1", all_ok);
++  if (out != nullptr || !om.error().empty()) {
++    std::printf("  FALLO: tras resize esperaba nullptr sin error (error='%s')\n",
++                om.error().c_str());
++    all_ok = false;
++  } else {
++    std::printf("  OK: nullptr sin error\n");
++  }
++  om.RetireCompleted(sub);
++  Images g2 = BuildFrame(kW2, kH2, 31, 72, 56, 120, 91, 0.0f, 0.0f);
++  if (!RunFrame(ctx, om, color2.Get(), color2_state, motion2.Get(), motion2_state, g2, kW2,
++                kH2, false, ++sub, &out, vec)) {
++    std::printf("  FALLO: error de GPU\n");
++    return 1;
++  }
++  CheckInfoQueue(ctx, "caso f2", all_ok);
++  om.RetireCompleted(sub);
++  if (!out || !om.error().empty()) {
++    std::printf("  FALLO: tras RetireCompleted esperaba cuadro valido (error='%s')\n",
++                om.error().c_str());
++    all_ok = false;
++  } else {
++    std::printf("  OK: sigue funcionando tras RetireCompleted\n");
++  }
++
++  std::printf(all_ok ? "TODOS LOS CASOS OK\n" : "HAY FALLOS\n");
++  return all_ok ? 0 : 1;
++}

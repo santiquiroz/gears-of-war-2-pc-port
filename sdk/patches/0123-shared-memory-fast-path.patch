@@ -1,0 +1,465 @@
+diff --git a/include/rex/graphics/pipeline/shader/shader.h b/include/rex/graphics/pipeline/shader/shader.h
+index 4cf3854..28ffcc3 100644
+--- a/include/rex/graphics/pipeline/shader/shader.h
++++ b/include/rex/graphics/pipeline/shader/shader.h
+@@ -839,6 +839,7 @@ class Shader {
+   // ucode_disasm_buffer is temporary storage for disassembly (provided
+   // externally so it won't need to be reallocated for every shader).
+   void AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer);
++  void AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, bool disassemble);
+ 
+   // The following parameters, until the translation, are valid if ucode
+   // information has been gathered.
+@@ -1037,15 +1038,15 @@ class Shader {
+   void GatherExecInformation(const ParsedExecInstruction& instr,
+                              ucode::VertexFetchInstruction& previous_vfetch_full,
+                              uint32_t& unique_texture_bindings,
+-                             string::StringBuffer& ucode_disasm_buffer);
++                             string::StringBuffer* ucode_disasm);
+   void GatherVertexFetchInformation(const ucode::VertexFetchInstruction& op,
+                                     ucode::VertexFetchInstruction& previous_vfetch_full,
+-                                    string::StringBuffer& ucode_disasm_buffer);
++                                    string::StringBuffer* ucode_disasm);
+   void GatherTextureFetchInformation(const ucode::TextureFetchInstruction& op,
+                                      uint32_t& unique_texture_bindings,
+-                                     string::StringBuffer& ucode_disasm_buffer);
++                                     string::StringBuffer* ucode_disasm);
+   void GatherAluInstructionInformation(const ucode::AluInstruction& op, uint32_t exec_cf_index,
+-                                       string::StringBuffer& ucode_disasm_buffer);
++                                       string::StringBuffer* ucode_disasm);
+   void GatherOperandInformation(const InstructionOperand& operand);
+   void GatherFetchResultInformation(const InstructionResult& result);
+   void GatherAluResultInformation(const InstructionResult& result, uint32_t exec_cf_index);
+diff --git a/include/rex/graphics/shared_memory.h b/include/rex/graphics/shared_memory.h
+index 99dd84c..7859fc7 100644
+--- a/include/rex/graphics/shared_memory.h
++++ b/include/rex/graphics/shared_memory.h
+@@ -179,6 +179,7 @@ class SharedMemory {
+   uint32_t page_size_log2_;
+ 
+   bool EnsureHostGpuMemoryAllocated(uint32_t start, uint32_t length);
++  bool AreAllPagesValidUnlocked(uint32_t start, uint32_t length);
+   uint32_t host_gpu_memory_sparse_granularity_log2_ = UINT32_MAX;
+   std::vector<uint64_t> host_gpu_memory_sparse_allocated_;
+   uint32_t host_gpu_memory_sparse_allocations_ = 0;
+diff --git a/include/rex/graphics/util/draw_extent_estimator.h b/include/rex/graphics/util/draw_extent_estimator.h
+index e5e4908..d8c2d1f 100644
+--- a/include/rex/graphics/util/draw_extent_estimator.h
++++ b/include/rex/graphics/util/draw_extent_estimator.h
+@@ -12,6 +12,7 @@
+ 
+ #include <cstdint>
+ #include <optional>
++#include <vector>
+ 
+ #include <rex/graphics/pipeline/shader/interpreter.h>
+ #include <rex/graphics/pipeline/shader/shader.h>
+@@ -60,6 +61,9 @@ class DrawExtentEstimator {
+   const memory::Memory& memory_;
+ 
+   ShaderInterpreter shader_interpreter_;
++
++  std::vector<uint64_t> executed_index_bits_;
++  std::vector<uint32_t> executed_indices_;
+ };
+ 
+ }  // namespace rex::graphics
+diff --git a/src/graphics/pipeline/shader/translator.cpp b/src/graphics/pipeline/shader/translator.cpp
+index e472251..68007d8 100644
+--- a/src/graphics/pipeline/shader/translator.cpp
++++ b/src/graphics/pipeline/shader/translator.cpp
+@@ -47,9 +47,18 @@ using namespace ucode;
+ // and dumps of d3dcompiler and games: https://pastebin.com/i4kAv7bB
+ 
+ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
++  auto* gpu_logger = ::rex::GetLoggerRaw(::rex::log::gpu());
++  AnalyzeUcode(ucode_disasm_buffer,
++               gpu_logger && gpu_logger->should_log(spdlog::level::debug));
++}
++
++void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer, bool disassemble) {
+   if (is_ucode_analyzed_) {
+     return;
+   }
++  // Format the disassembly only when it may be dumped or logged.
++  string::StringBuffer* disasm =
++      (disassemble || !REXCVAR_GET(dump_shaders).empty()) ? &ucode_disasm_buffer : nullptr;
+ 
+   // Control flow instructions come paired in blocks of 3 dwords and all are
+   // listed at the top of the ucode.
+@@ -89,7 +98,9 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
+   }
+ 
+   // Disassemble and gather information.
+-  ucode_disasm_buffer.Reset();
++  if (disasm) {
++    disasm->Reset();
++  }
+   VertexFetchInstruction previous_vfetch_full;
+   std::memset(&previous_vfetch_full, 0, sizeof(previous_vfetch_full));
+   uint32_t unique_texture_bindings = 0;
+@@ -98,23 +109,26 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
+     UnpackControlFlowInstructions(ucode_data_.data() + i * 3, cf_ab);
+     for (uint32_t j = 0; j < 2; ++j) {
+       uint32_t cf_index = i * 2 + j;
+-      if (label_addresses_.find(cf_index) != label_addresses_.end()) {
+-        ucode_disasm_buffer.AppendFormat("                label L{}\n", cf_index);
++      if (disasm) {
++        if (label_addresses_.find(cf_index) != label_addresses_.end()) {
++          disasm->AppendFormat("                label L{}\n", cf_index);
++        }
++        disasm->AppendFormat("/* {:4d}.{} */ ", i, j);
+       }
+-      ucode_disasm_buffer.AppendFormat("/* {:4d}.{} */ ", i, j);
+ 
+       const ControlFlowInstruction& cf = cf_ab[j];
+       uint32_t bool_constant_index = UINT32_MAX;
+       switch (cf.opcode()) {
+         case ControlFlowOpcode::kNop:
+-          ucode_disasm_buffer.Append("      cnop\n");
++          if (disasm) {
++            disasm->Append("      cnop\n");
++          }
+           break;
+         case ControlFlowOpcode::kExec:
+         case ControlFlowOpcode::kExecEnd: {
+           ParsedExecInstruction instr;
+           ParseControlFlowExec(cf.exec, cf_index, instr);
+-          GatherExecInformation(instr, previous_vfetch_full, unique_texture_bindings,
+-                                ucode_disasm_buffer);
++          GatherExecInformation(instr, previous_vfetch_full, unique_texture_bindings, disasm);
+         } break;
+         case ControlFlowOpcode::kCondExec:
+         case ControlFlowOpcode::kCondExecEnd:
+@@ -123,32 +137,36 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
+           bool_constant_index = cf.cond_exec.bool_address();
+           ParsedExecInstruction instr;
+           ParseControlFlowCondExec(cf.cond_exec, cf_index, instr);
+-          GatherExecInformation(instr, previous_vfetch_full, unique_texture_bindings,
+-                                ucode_disasm_buffer);
++          GatherExecInformation(instr, previous_vfetch_full, unique_texture_bindings, disasm);
+         } break;
+         case ControlFlowOpcode::kCondExecPred:
+         case ControlFlowOpcode::kCondExecPredEnd: {
+           ParsedExecInstruction instr;
+           ParseControlFlowCondExecPred(cf.cond_exec_pred, cf_index, instr);
+-          GatherExecInformation(instr, previous_vfetch_full, unique_texture_bindings,
+-                                ucode_disasm_buffer);
++          GatherExecInformation(instr, previous_vfetch_full, unique_texture_bindings, disasm);
+         } break;
+         case ControlFlowOpcode::kLoopStart: {
+           ParsedLoopStartInstruction instr;
+           ParseControlFlowLoopStart(cf.loop_start, cf_index, instr);
+-          instr.Disassemble(&ucode_disasm_buffer);
++          if (disasm) {
++            instr.Disassemble(disasm);
++          }
+           constant_register_map_.loop_bitmap |= uint32_t(1) << instr.loop_constant_index;
+         } break;
+         case ControlFlowOpcode::kLoopEnd: {
+           ParsedLoopEndInstruction instr;
+           ParseControlFlowLoopEnd(cf.loop_end, cf_index, instr);
+-          instr.Disassemble(&ucode_disasm_buffer);
++          if (disasm) {
++            instr.Disassemble(disasm);
++          }
+           constant_register_map_.loop_bitmap |= uint32_t(1) << instr.loop_constant_index;
+         } break;
+         case ControlFlowOpcode::kCondCall: {
+           ParsedCallInstruction instr;
+           ParseControlFlowCondCall(cf.cond_call, cf_index, instr);
+-          instr.Disassemble(&ucode_disasm_buffer);
++          if (disasm) {
++            instr.Disassemble(disasm);
++          }
+           if (instr.type == ParsedCallInstruction::Type::kConditional) {
+             bool_constant_index = instr.bool_constant_index;
+           }
+@@ -156,12 +174,16 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
+         case ControlFlowOpcode::kReturn: {
+           ParsedReturnInstruction instr;
+           ParseControlFlowReturn(cf.ret, cf_index, instr);
+-          instr.Disassemble(&ucode_disasm_buffer);
++          if (disasm) {
++            instr.Disassemble(disasm);
++          }
+         } break;
+         case ControlFlowOpcode::kCondJmp: {
+           ParsedJumpInstruction instr;
+           ParseControlFlowCondJmp(cf.cond_jmp, cf_index, instr);
+-          instr.Disassemble(&ucode_disasm_buffer);
++          if (disasm) {
++            instr.Disassemble(disasm);
++          }
+           if (instr.type == ParsedJumpInstruction::Type::kConditional) {
+             bool_constant_index = instr.bool_constant_index;
+           }
+@@ -169,7 +191,9 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
+         case ControlFlowOpcode::kAlloc: {
+           ParsedAllocInstruction instr;
+           ParseControlFlowAlloc(cf.alloc, cf_index, type() == xenos::ShaderType::kVertex, instr);
+-          instr.Disassemble(&ucode_disasm_buffer);
++          if (disasm) {
++            instr.Disassemble(disasm);
++          }
+         } break;
+         case ControlFlowOpcode::kMarkVsFetchDone:
+           break;
+@@ -183,7 +207,9 @@ void Shader::AnalyzeUcode(string::StringBuffer& ucode_disasm_buffer) {
+       }
+     }
+   }
+-  ucode_disassembly_ = ucode_disasm_buffer.to_string();
++  if (disasm) {
++    ucode_disassembly_ = disasm->to_string();
++  }
+ 
+   if (constant_register_map_.float_dynamic_addressing) {
+     // All potentially can be referenced.
+@@ -341,40 +367,45 @@ uint32_t Shader::GetInterpolatorInputMask(reg::SQ_PROGRAM_CNTL sq_program_cntl,
+ void Shader::GatherExecInformation(const ParsedExecInstruction& instr,
+                                    ucode::VertexFetchInstruction& previous_vfetch_full,
+                                    uint32_t& unique_texture_bindings,
+-                                   string::StringBuffer& ucode_disasm_buffer) {
+-  instr.Disassemble(&ucode_disasm_buffer);
++                                   string::StringBuffer* ucode_disasm) {
++  if (ucode_disasm) {
++    instr.Disassemble(ucode_disasm);
++  }
+   uint32_t sequence = instr.sequence;
+   for (uint32_t instr_offset = instr.instruction_address;
+        instr_offset < instr.instruction_address + instr.instruction_count;
+        ++instr_offset, sequence >>= 2) {
+-    ucode_disasm_buffer.AppendFormat("/* {:4d}   */ ", instr_offset);
+-    if (sequence & 0b10) {
+-      ucode_disasm_buffer.Append("         serialize\n             ");
++    if (ucode_disasm) {
++      ucode_disasm->AppendFormat("/* {:4d}   */ ", instr_offset);
++      if (sequence & 0b10) {
++        ucode_disasm->Append("         serialize\n             ");
++      }
+     }
+     const uint32_t* op_ptr = ucode_data_.data() + instr_offset * 3;
+     if (sequence & 0b01) {
+       auto& op = *reinterpret_cast<const FetchInstruction*>(op_ptr);
+       if (op.opcode() == FetchOpcode::kVertexFetch) {
+-        GatherVertexFetchInformation(op.vertex_fetch(), previous_vfetch_full, ucode_disasm_buffer);
++        GatherVertexFetchInformation(op.vertex_fetch(), previous_vfetch_full, ucode_disasm);
+       } else {
+-        GatherTextureFetchInformation(op.texture_fetch(), unique_texture_bindings,
+-                                      ucode_disasm_buffer);
++        GatherTextureFetchInformation(op.texture_fetch(), unique_texture_bindings, ucode_disasm);
+       }
+     } else {
+       auto& op = *reinterpret_cast<const AluInstruction*>(op_ptr);
+-      GatherAluInstructionInformation(op, instr.dword_index, ucode_disasm_buffer);
++      GatherAluInstructionInformation(op, instr.dword_index, ucode_disasm);
+     }
+   }
+ }
+ 
+ void Shader::GatherVertexFetchInformation(const VertexFetchInstruction& op,
+                                           VertexFetchInstruction& previous_vfetch_full,
+-                                          string::StringBuffer& ucode_disasm_buffer) {
++                                          string::StringBuffer* ucode_disasm) {
+   ParsedVertexFetchInstruction fetch_instr;
+   if (ParseVertexFetchInstruction(op, previous_vfetch_full, fetch_instr)) {
+     previous_vfetch_full = op;
+   }
+-  fetch_instr.Disassemble(&ucode_disasm_buffer);
++  if (ucode_disasm) {
++    fetch_instr.Disassemble(ucode_disasm);
++  }
+ 
+   GatherFetchResultInformation(fetch_instr.result);
+ 
+@@ -424,10 +455,12 @@ void Shader::GatherVertexFetchInformation(const VertexFetchInstruction& op,
+ 
+ void Shader::GatherTextureFetchInformation(const TextureFetchInstruction& op,
+                                            uint32_t& unique_texture_bindings,
+-                                           string::StringBuffer& ucode_disasm_buffer) {
++                                           string::StringBuffer* ucode_disasm) {
+   TextureBinding binding;
+   ParseTextureFetchInstruction(op, binding.fetch_instr);
+-  binding.fetch_instr.Disassemble(&ucode_disasm_buffer);
++  if (ucode_disasm) {
++    binding.fetch_instr.Disassemble(ucode_disasm);
++  }
+ 
+   GatherFetchResultInformation(binding.fetch_instr.result);
+   for (size_t i = 0; i < binding.fetch_instr.operand_count; ++i) {
+@@ -468,10 +501,12 @@ void Shader::GatherTextureFetchInformation(const TextureFetchInstruction& op,
+ }
+ 
+ void Shader::GatherAluInstructionInformation(const AluInstruction& op, uint32_t exec_cf_index,
+-                                             string::StringBuffer& ucode_disasm_buffer) {
++                                             string::StringBuffer* ucode_disasm) {
+   ParsedAluInstruction instr;
+   ParseAluInstruction(op, type(), instr);
+-  instr.Disassemble(&ucode_disasm_buffer);
++  if (ucode_disasm) {
++    instr.Disassemble(ucode_disasm);
++  }
+ 
+   kills_pixels_ = kills_pixels_ ||
+                   (ucode::GetAluVectorOpcodeInfo(op.vector_opcode()).changed_state &
+diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
+index 1f7e585..ad539e4 100644
+--- a/src/graphics/shared_memory.cpp
++++ b/src/graphics/shared_memory.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <rex/cvar.h>
+ #include <algorithm>
++#include <atomic>
+ #include <cstring>
+ #include <utility>
+ 
+@@ -38,6 +39,18 @@ REXCVAR_DEFINE_BOOL(gpu_upload_whole_blocks, false, "GPU",
+ 
+ namespace rex::graphics {
+ 
++namespace {
++
++static_assert(std::atomic_ref<uint64_t>::is_always_lock_free);
++static_assert(std::atomic_ref<uint64_t>::required_alignment == alignof(uint64_t));
++
++// Writes valid page bits atomically so the GPU thread can read them without the lock.
++void StoreBits(uint64_t& bits, uint64_t value) {
++  std::atomic_ref<uint64_t>(bits).store(value, std::memory_order_relaxed);
++}
++
++}  // namespace
++
+ SharedMemory::SharedMemory(memory::Memory& memory) : memory_(memory) {
+   page_size_log2_ = rex::log2_ceil(uint32_t(rex::memory::page_size()));
+ }
+@@ -109,7 +122,9 @@ void SharedMemory::ShutdownCommon() {
+ void SharedMemory::InvalidateAllPages() {
+   auto global_lock = global_critical_region_.Acquire();
+ 
+-  std::fill(system_page_flags_valid_.begin(), system_page_flags_valid_.end(), uint64_t(0));
++  for (uint64_t& bits : system_page_flags_valid_) {
++    StoreBits(bits, 0);
++  }
+   std::fill(system_page_flags_valid_and_gpu_written_.begin(),
+             system_page_flags_valid_and_gpu_written_.end(), uint64_t(0));
+ }
+@@ -119,7 +134,9 @@ void SharedMemory::SetSystemPageBlocksValidWithGpuDataWritten() {
+ 
+   // Pages that are valid only because the CPU uploaded them lose their valid
+   // bit here, so the next frame re-reads them from guest memory.
+-  system_page_flags_valid_ = system_page_flags_valid_and_gpu_written_;
++  for (uint32_t i = 0; i < num_system_page_flags_; ++i) {
++    StoreBits(system_page_flags_valid_[i], system_page_flags_valid_and_gpu_written_[i]);
++  }
+ }
+ 
+ void SharedMemory::ClearCache() {
+@@ -317,6 +334,28 @@ bool SharedMemory::IsRangeGpuWritten(uint32_t start, uint32_t length) {
+   return false;
+ }
+ 
++bool SharedMemory::AreAllPagesValidUnlocked(uint32_t start, uint32_t length) {
++  uint32_t page_first = start >> page_size_log2_;
++  uint32_t page_last = (start + length - 1) >> page_size_log2_;
++  uint32_t block_first = page_first >> 6;
++  uint32_t block_last = page_last >> 6;
++  for (uint32_t i = block_first; i <= block_last; ++i) {
++    uint64_t range_bits = UINT64_MAX;
++    if (i == block_first) {
++      range_bits &= ~((uint64_t(1) << (page_first & 63)) - 1);
++    }
++    if (i == block_last && (page_last & 63) != 63) {
++      range_bits &= (uint64_t(1) << ((page_last & 63) + 1)) - 1;
++    }
++    uint64_t valid = std::atomic_ref<uint64_t>(system_page_flags_valid_[i])
++                         .load(std::memory_order_relaxed);
++    if ((valid & range_bits) != range_bits) {
++      return false;
++    }
++  }
++  return true;
++}
++
+ bool SharedMemory::AllocateSparseHostGpuMemoryRange(uint32_t offset_allocations,
+                                                     uint32_t length_allocations) {
+   assert_always(
+@@ -347,7 +386,7 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+       if (i == valid_block_last && (valid_page_last & 63) != 63) {
+         valid_bits &= (uint64_t(1) << ((valid_page_last & 63) + 1)) - 1;
+       }
+-      system_page_flags_valid_[i] |= valid_bits;
++      StoreBits(system_page_flags_valid_[i], system_page_flags_valid_[i] | valid_bits);
+       if (!written_by_gpu) {
+         system_page_flags_uploaded_[i] |= valid_bits;
+       }
+@@ -410,6 +449,19 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
+ 
+   SCOPE_profile_cpu_f("gpu");
+ 
++  bool all_valid = true;
++  for (const std::pair<uint32_t, uint32_t>& range : merged_ranges) {
++    if (!EnsureHostGpuMemoryAllocated(range.first, range.second)) {
++      return false;
++    }
++    if (all_valid) {
++      all_valid = AreAllPagesValidUnlocked(range.first, range.second);
++    }
++  }
++  if (all_valid) {
++    return true;
++  }
++
+   std::sort(merged_ranges.begin(), merged_ranges.end(),
+             [](const std::pair<uint32_t, uint32_t>& a, const std::pair<uint32_t, uint32_t>& b) {
+               return a.first < b.first;
+@@ -628,7 +680,7 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
+     android_newly_invalidated_pages_.fetch_add(
+         rex::bit_count(system_page_flags_valid_[i] & invalidate_bits), std::memory_order_relaxed);
+ #endif
+-    system_page_flags_valid_[i] &= ~invalidate_bits;
++    StoreBits(system_page_flags_valid_[i], system_page_flags_valid_[i] & ~invalidate_bits);
+     system_page_flags_valid_and_gpu_written_[i] &= ~invalidate_bits;
+   }
+ 
+diff --git a/src/graphics/util/draw_extent_estimator.cpp b/src/graphics/util/draw_extent_estimator.cpp
+index d51bd3d..ec24a72 100644
+--- a/src/graphics/util/draw_extent_estimator.cpp
++++ b/src/graphics/util/draw_extent_estimator.cpp
+@@ -164,6 +164,9 @@ uint32_t DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
+ 
+   PositionYExportSink position_y_export_sink;
+   shader_interpreter_.SetExportSink(&position_y_export_sink);
++  if (executed_index_bits_.empty()) {
++    executed_index_bits_.resize((size_t{1} << 24) / 64);
++  }
+   for (uint32_t i = 0; i < vgt_draw_initiator.num_indices; ++i) {
+     uint32_t vertex_index;
+     if (vgt_draw_initiator.source_select == xenos::SourceSelect::kDMA) {
+@@ -188,6 +191,14 @@ uint32_t DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
+     vertex_index =
+         std::min(max_index, std::max(min_index, (vertex_index + index_offset) & 0xFFFFFF));
+ 
++    uint64_t& index_bits = executed_index_bits_[vertex_index >> 6];
++    const uint64_t index_bit = uint64_t{1} << (vertex_index & 63);
++    if (index_bits & index_bit) {
++      continue;
++    }
++    index_bits |= index_bit;
++    executed_indices_.push_back(vertex_index);
++
+     position_y_export_sink.Reset();
+ 
+     shader_interpreter_.temp_registers()[0] = float(vertex_index);
+@@ -232,6 +243,10 @@ uint32_t DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
+     // always returned - max_y, which is initialized to a normalized value.
+     max_y = std::max(max_y, vertex_y);
+   }
++  for (uint32_t index : executed_indices_) {
++    executed_index_bits_[index >> 6] = 0;
++  }
++  executed_indices_.clear();
+   shader_interpreter_.SetExportSink(nullptr);
+ 
+   int32_t max_y_24p8 = ui::FloatToD3D11Fixed16p8(max_y);
