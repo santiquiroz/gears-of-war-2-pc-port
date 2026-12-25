@@ -1,0 +1,242 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Gears of War 2 PC Port",
+  "repo": "santiquiroz/gears-of-war-2-pc-port",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your Gears of War 2 (Xbox 360) disc image (.iso) or extracted game folder",
+      "help": "The US retail disc is the tested one. Other releases can crash.",
+      "formats": [
+        { "type": "file", "extensions": ["iso"] },
+        { "type": "folder" }
+      ],
+      "check": { "ids": ["4D53082D"] },
+      "extract": "xdvdfs"
+    }
+  ],
+  "start": {
+    "program": ["gow2.exe", "gow2.sh"],
+    "args": ["--gow2_launcher=false", "--game={input:game}"]
+  },
+  "config": [
+    { "id": "main", "format": "toml", "file": [{ "path": "{data}/gow2.toml" }] }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen", "label": "Window Mode", "group": "Display",
+      "choices": [
+        { "label": "Fullscreen", "set": { "fullscreen": "true" } },
+        { "label": "Windowed", "set": { "fullscreen": "false" } }
+      ],
+      "defaults": { "fullscreen": "true" }
+    },
+    {
+      "id": "resolution", "label": "Internal Resolution", "group": "Display",
+      "help": "What the game draws at. Until you pick one, it's 1440p, or 720p on an integrated graphics card.",
+      "choices": [
+        { "label": "720p (Original)", "set": { "resolution_scale": "1" } },
+        { "label": "1440p", "set": { "resolution_scale": "2" } },
+        { "label": "4K", "set": { "resolution_scale": "3" } }
+      ],
+      "defaults": { "resolution_scale": "2" }
+    },
+    {
+      "id": "aspect", "label": "Aspect Ratio", "group": "Display",
+      "help": "Videos and some menus stay 16:9.",
+      "choices": [
+        { "label": "Automatic", "set": { "gow2_widescreen": "\"auto\"" } },
+        { "label": "16:9 (Original)", "set": { "gow2_widescreen": "\"off\"" } },
+        { "label": "16:10", "set": { "gow2_widescreen": "\"16:10\"" } },
+        { "label": "4:3", "set": { "gow2_widescreen": "\"4:3\"" } },
+        { "label": "21:9", "set": { "gow2_widescreen": "\"21:9\"" } },
+        { "label": "32:9", "set": { "gow2_widescreen": "\"32:9\"" } }
+      ],
+      "defaults": { "gow2_widescreen": "\"auto\"" }
+    },
+    {
+      "id": "fov", "label": "Field of View", "group": "Display",
+      "help": "In percent of the original. Aiming and cinematics keep their framing.",
+      "slider": { "key": "gow2_fov", "min": 70, "max": 130, "step": 5, "format": "%.0f" },
+      "defaults": { "gow2_fov": "100" }
+    },
+    {
+      "id": "vsync", "label": "VSync", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
+      "id": "unlock_fps", "label": "Frame Rate", "group": "Display",
+      "help": "Turn VSync off to go above your display's refresh rate.",
+      "choices": [
+        { "label": "30 fps (Original)", "set": { "gow2_unlock_fps": "false" } },
+        { "label": "Unlocked", "set": { "gow2_unlock_fps": "true" } }
+      ],
+      "defaults": { "gow2_unlock_fps": "false" }
+    },
+    {
+      "id": "fps_cap", "label": "Frame Rate Limit", "group": "Display",
+      "when": { "gow2_unlock_fps": "true" },
+      "choices": [
+        { "label": "Off", "set": { "gow2_fps_cap": "0" } },
+        { "label": "Display refresh - 3 (VRR)", "set": { "gow2_fps_cap": "-1" } },
+        { "label": "60", "set": { "gow2_fps_cap": "60" } },
+        { "label": "90", "set": { "gow2_fps_cap": "90" } },
+        { "label": "120", "set": { "gow2_fps_cap": "120" } },
+        { "label": "144", "set": { "gow2_fps_cap": "144" } },
+        { "label": "165", "set": { "gow2_fps_cap": "165" } },
+        { "label": "240", "set": { "gow2_fps_cap": "240" } }
+      ],
+      "defaults": { "gow2_fps_cap": "0" }
+    },
+    {
+      "id": "show_fps", "label": "Frame Counter", "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "gow2_show_fps": "false" } },
+        { "label": "On", "set": { "gow2_show_fps": "true" } }
+      ],
+      "defaults": { "gow2_show_fps": "false" }
+    },
+    {
+      "id": "upscaler", "label": "Upscaler", "group": "Graphics",
+      "help": "Windows with Direct3D 12 only. FSR 4 needs a Radeon RX 6000, 7000 or 9000.",
+      "choices": [
+        { "label": "Off", "set": { "gow2_temporal": "false", "gow2_upscaler": "\"off\"" } },
+        { "label": "AMD FSR 3.1", "set": { "gow2_temporal": "true", "gow2_upscaler": "\"fsr3\"" } },
+        { "label": "AMD FSR 4", "set": { "gow2_temporal": "true", "gow2_upscaler": "\"fsr4\"" } }
+      ],
+      "defaults": { "gow2_temporal": "false", "gow2_upscaler": "\"off\"" }
+    },
+    {
+      "id": "final_filter", "label": "Final Image Filter", "group": "Graphics",
+      "help": "How the finished picture is fitted to the screen.",
+      "choices": [
+        { "label": "Standard", "set": { "present_effect": "\"bilinear\"" } },
+        { "label": "AMD FSR 1", "set": { "present_effect": "\"fsr\"" } },
+        { "label": "AMD CAS Sharpening", "set": { "present_effect": "\"cas\"" } }
+      ],
+      "defaults": { "present_effect": "\"bilinear\"" }
+    },
+    {
+      "id": "antialiasing", "label": "Anti-Aliasing", "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "swap_post_effect": "\"none\"" } },
+        { "label": "FXAA", "set": { "swap_post_effect": "\"fxaa\"" } },
+        { "label": "FXAA Extreme", "set": { "swap_post_effect": "\"fxaa_extreme\"" } }
+      ],
+      "defaults": { "swap_post_effect": "\"none\"" }
+    },
+    {
+      "id": "graphics_api", "label": "Graphics API", "group": "Graphics", "advanced": true,
+      "help": "Windows only. Vulkan is experimental: try it if Direct3D 12 crashes or stutters.",
+      "choices": [
+        { "label": "Automatic", "set": { "gpu_backend": "\"any\"" } },
+        { "label": "Direct3D 12", "set": { "gpu_backend": "\"d3d12\"" } },
+        { "label": "Vulkan (Experimental)", "set": { "gpu_backend": "\"vulkan\"" } }
+      ],
+      "defaults": { "gpu_backend": "\"any\"" }
+    },
+    {
+      "id": "volume", "label": "Volume", "group": "Sound and Language",
+      "slider": { "key": "gow2_audio_volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "gow2_audio_volume": "100" }
+    },
+    {
+      "id": "language", "label": "Subtitles and Text", "group": "Sound and Language",
+      "choices": [
+        { "label": "English", "set": { "user_language": "1" } },
+        { "label": "Español (Latinoamérica)", "set": { "user_language": "5" } },
+        { "label": "Français", "set": { "user_language": "4" } },
+        { "label": "Deutsch", "set": { "user_language": "3" } },
+        { "label": "Italiano", "set": { "user_language": "6" } },
+        { "label": "Polski", "set": { "user_language": "11" } },
+        { "label": "Русский", "set": { "user_language": "12" } },
+        { "label": "한국어", "set": { "user_language": "7" } },
+        { "label": "繁體中文", "set": { "user_language": "8" } }
+      ],
+      "defaults": { "user_language": "1" }
+    },
+    {
+      "id": "voices", "label": "Voices", "group": "Sound and Language",
+      "help": "Automatic uses the subtitles' language when the disc has it, else English.",
+      "choices": [
+        { "label": "Automatic", "set": { "gow2_voice_language": "\"auto\"" } },
+        { "label": "English", "set": { "gow2_voice_language": "\"en\"" } },
+        { "label": "Español (Latinoamérica)", "set": { "gow2_voice_language": "\"es\"" } },
+        { "label": "Français", "set": { "gow2_voice_language": "\"fr\"" } }
+      ],
+      "defaults": { "gow2_voice_language": "\"auto\"" }
+    },
+    {
+      "id": "skip_intro", "label": "Logo Videos at Start", "group": "Sound and Language",
+      "choices": [
+        { "label": "Play", "set": { "gow2_skip_intro_movies": "false" } },
+        { "label": "Skip", "set": { "gow2_skip_intro_movies": "true" } }
+      ],
+      "defaults": { "gow2_skip_intro_movies": "false" }
+    },
+    {
+      "id": "mouse_sensitivity", "label": "Mouse Sensitivity", "group": "Controls",
+      "slider": { "key": "gow2_mouse_scale", "min": 0.05, "max": 10, "step": 0.05, "format": "%.2f" },
+      "defaults": { "gow2_mouse_scale": "1.0" }
+    },
+    {
+      "id": "mouse_invert", "label": "Invert Mouse Y", "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "gow2_mouse_invert_y": "false" } },
+        { "label": "On", "set": { "gow2_mouse_invert_y": "true" } }
+      ],
+      "defaults": { "gow2_mouse_invert_y": "false" }
+    },
+    {
+      "id": "prompts", "label": "Button Prompts", "group": "Controls",
+      "choices": [
+        { "label": "Automatic", "set": { "gow2_prompts": "\"auto\"" } },
+        { "label": "Keyboard", "set": { "gow2_prompts": "\"keyboard\"" } },
+        { "label": "Xbox", "set": { "gow2_prompts": "\"controller\"" } },
+        { "label": "PlayStation", "set": { "gow2_prompts": "\"playstation\"" } }
+      ],
+      "defaults": { "gow2_prompts": "\"auto\"" }
+    }
+  ],
+  "saves": ["{data}/user"],
+  "folders": {
+    "saves": [{ "path": "{data}/user" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "cache": [{ "path": "{data}/cache" }],
+    "mods": [{ "path": "{install}/mods" }],
+    "texture_packs": [{ "path": "{install}/texture_packs" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" },
+    { "id": "texture_packs", "label": "Open Texture Packs Folder", "open": "texture_packs" },
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "looks": { "graphics_key": "gpu_backend", "in": "main" },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "d3d12": "11_0" },
+      "minimum": {
+        "os": "Windows 10/11 x64",
+        "gpu": "A DirectX 12 GPU, or a Vulkan GPU for the experimental Vulkan option"
+      }
+    },
+    "linux": {
+      "glibc": "2.38",
+      "graphics": { "vulkan": "1.0" },
+      "minimum": {
+        "cpu": "An x86-64-v3 CPU (AVX2, FMA, BMI2, MOVBE): Intel Core from 2013 or AMD from 2015",
+        "cpu_features": ["avx2"],
+        "gpu": "A GPU with a Vulkan driver"
+      }
+    },
+    "minimum": { "storage": "About 8 GB" },
+    "notes": "Developed on an AMD Radeon RX 7800 XT. The Linux build is experimental."
+  }
+}
