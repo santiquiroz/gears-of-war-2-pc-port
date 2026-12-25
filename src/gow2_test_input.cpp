@@ -126,7 +126,12 @@ PadState ParsePadLine(std::string_view line) {
 
 bool IsNeutral(const PadState& pad) { return pad == PadState{}; }
 
+bool ShouldOverlayPad(uint32_t user_index, bool file_readable, const PadState& pad) {
+  return file_readable && user_index <= 3 && (user_index != 0 || !IsNeutral(pad));
+}
+
 void OverlayPad(uint8_t* state, const PadState& pad, uint32_t packet_bump, uint32_t* result) {
+  if (!state) return;  // XamInputGetState also accepts a null buffer as a query.
   if (*result != 0) {
     std::memset(state, 0, 16);
     *result = 0;
