@@ -10,6 +10,7 @@ REXCVAR_DEFINE_BOOL(gow2_update_auto_install, true, "UI",
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 
 #include "gow2_process.h"
+#include "gow2_recomplauncher.h"
 #include "gow2_sha256.h"
 #include "gow2_update_check.h"
 #include "gow2_update_install_core.h"
@@ -369,6 +370,7 @@ std::filesystem::path InstallDir() {
 }
 
 void StartInstall(const update::Release& release) {
+  if (recomplauncher::Active()) return;
   InstallService& service = Service();
   std::string launch_error;
   {
@@ -411,6 +413,7 @@ InstallSnapshot GetInstallSnapshot() {
 }
 
 std::optional<std::string> ReadyStagedTag() {
+  if (recomplauncher::Active()) return std::nullopt;
   const std::filesystem::path root = StageRoot();
   std::error_code error;
   std::filesystem::directory_iterator it(root, error);
@@ -430,6 +433,10 @@ std::optional<std::string> ReadyStagedTag() {
 
 bool ApplyStagedUpdate(std::string* error) {
   if (error) error->clear();
+  if (recomplauncher::Active()) {
+    if (error) *error = "RecompLauncher updates the game";
+    return false;
+  }
   const InstallSnapshot snapshot = GetInstallSnapshot();
   std::string tag;
   if (snapshot.state == InstallState::kReady && IsReadyStage(StagePath(snapshot.tag), snapshot.tag)) {
@@ -458,6 +465,7 @@ bool ApplyStagedUpdate(std::string* error) {
 }
 
 void CleanupAfterUpdate() {
+  if (recomplauncher::Active()) return;
   LogStep("cleanup", "startup");
   const std::filesystem::path root = StageRoot();
   RunCleanup(CleanupPath());

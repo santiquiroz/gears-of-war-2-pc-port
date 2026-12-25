@@ -19,6 +19,7 @@
 #include "gow2_graphics_quality.h"
 #include "gow2_options_actions.h"
 #include "gow2_options_values_text.h"
+#include "gow2_recomplauncher.h"
 #include "gow2_script_patch_groups.h"
 #include "gow2_script_patch_stack.h"
 #include "gow2_texture_packs.h"
@@ -49,6 +50,9 @@ REXCVAR_DEFINE_INT32(gow2_host_lease_hours, 6, "Network", "Hours the in-game hos
     .range(1, 24);
 REXCVAR_DEFINE_BOOL(gow2_host_close_on_exit, true, "Network", "The in-game host closes the router ports when the game exits");
 REXCVAR_DEFINE_BOOL(gow2_launcher, true, "UI", "Open PC Options before the game loads, with a Play button");
+REXCVAR_DEFINE_STRING(game, "", "UI",
+                      "Your game folder (with default.xex and GearGame), or its .iso on Windows; same as "
+                      "game_data_root, which wins when both are given");
 REXCVAR_DEFINE_STRING(gow2_texture_pack, "", "GPU/Textures",
                       "Texture pack folder name under texture_packs, 'textures' for the old folder, 'off', or "
                       "empty to use texture_replace")
@@ -222,6 +226,8 @@ std::string HostStatus() {
 
 #if !defined(__ANDROID__)
 std::string UpdateStatus() {
+  if (recomplauncher::Active())
+    return Localized("RecompLauncher keeps this up to date", "RecompLauncher lo mantiene al día");
   const std::string install_status = UpdateInstallStatus(update_install::GetInstallSnapshot());
   if (!install_status.empty()) return install_status;
   const auto snapshot = update::GetSnapshot();
@@ -316,7 +322,10 @@ bool HasNeuralFilter() {
   const bool registered = rex::cvar::GetFlagInfo("gow2_nr_dir") != nullptr;
   const std::string dir = registered ? rex::cvar::Query<std::string>("gow2_nr_dir") : std::string{};
   std::error_code ec;
-  return std::filesystem::exists(NeuralFilterBridgePath(dir, Environment("LOCALAPPDATA")), ec) && !ec;
+  const auto data = recomplauncher::DataDir();
+  const auto bridge = dir.empty() && !data.empty() ? data / "nr" / "acu_nr_bridge.dll"
+                                                   : NeuralFilterBridgePath(dir, Environment("LOCALAPPDATA"));
+  return std::filesystem::exists(bridge, ec) && !ec;
 }
 #endif
 
@@ -369,6 +378,16 @@ void AddUnavailable(Context* ctx) {
     if (!CompositeNames(row.id).empty()) continue;
     if (CvarName(row.id) != row.id) continue;
     if (!rex::cvar::GetFlagInfo(row.id)) ctx->unavailable.emplace(row.id);
+  }
+  // RecompLauncher installs updates, and keeps the saves inside the game's folder.
+  if (recomplauncher::Active()) {
+    for (const auto* id : {"gow2_update_check", "update_download", "update_install", "gow2_update_auto_install",
+                           "update_check_now", "update_dismiss"})
+      ctx->unavailable.emplace(id);
+  }
+  if (!recomplauncher::DataDir().empty()) {
+    for (const auto* id : {"gow2_save_dir", "save_dir_browse", "gow2_save_dir_text"})
+      ctx->unavailable.emplace(id);
   }
 }
 

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Santiago Quiroz Upegui and the gow2-recomp contributors
 #include "gow2_update_check.h"
 #include "gow2_process.h"
+#include "gow2_recomplauncher.h"
 
 #include <rex/cvar.h>
 
@@ -36,7 +37,7 @@ namespace {
 
 constexpr size_t kMaxResponse = 2 * 1024 * 1024;
 
-bool Enabled() { return rex::cvar::Query<bool>("gow2_update_check"); }
+bool Enabled() { return !recomplauncher::Active() && rex::cvar::Query<bool>("gow2_update_check"); }
 
 std::optional<std::string> FetchFeedFile() {
   const std::string path = rex::cvar::Query<std::string>("gow2_update_feed_file");
@@ -185,7 +186,7 @@ class Checker {
   }
 
   void StartAt(const std::filesystem::path& root) {
-    if (root.empty()) return;
+    if (root.empty() || recomplauncher::Active()) return;
     std::lock_guard lock(mutex_);
     if (worker_.joinable()) return;
 #ifdef _WIN32
