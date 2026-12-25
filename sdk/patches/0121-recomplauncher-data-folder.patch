@@ -1,16 +1,44 @@
 diff --git a/src/graphics/d3d12/gow2_nr.cpp b/src/graphics/d3d12/gow2_nr.cpp
-index 83c4d2c..04d1a3b 100644
+index 83c4d2c..19df4f1 100644
 --- a/src/graphics/d3d12/gow2_nr.cpp
 +++ b/src/graphics/d3d12/gow2_nr.cpp
-@@ -98,6 +98,8 @@ std::wstring WideFromUtf8(const std::string& text) {
- std::wstring ResolveDir() {
-   const std::string& configured = REXCVAR_GET(gow2_nr_dir);
-   if (!configured.empty()) return WideFromUtf8(configured);
-+  const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
-+  if (launcher_data && *launcher_data) return std::wstring(launcher_data) + L"\\nr";
-   const wchar_t* env = _wgetenv(L"LOCALAPPDATA");
+@@ -7,7 +7,9 @@
+ #include <cstddef>
+ #include <cstdlib>
+ #include <cstring>
++#include <filesystem>
+ #include <string>
++#include <system_error>
+ #include <utility>
+ #include <vector>
+ #include <windows.h>
+@@ -102,6 +104,17 @@ std::wstring ResolveDir() {
    return nr::DefaultDir(env ? env : L"");
  }
+ 
++// RecompLauncher's data folder holds everything the game writes, so the bridge logs there. The
++// bridge itself stays where the player installed it.
++std::wstring ResolveLogPath(const std::wstring& dir) {
++  const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++  if (!launcher_data || !*launcher_data) return nr::JoinPath(dir, L"acu_nr_bridge.log");
++  const std::filesystem::path logs = std::filesystem::path(launcher_data) / L"logs";
++  std::error_code ec;
++  std::filesystem::create_directories(logs, ec);
++  return (logs / L"acu_nr_bridge.log").wstring();
++}
++
+ std::string Utf8FromWide(const std::wstring& text) {
+   if (text.empty()) return {};
+   int chars = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
+@@ -376,7 +389,7 @@ bool NrPrepare(D3D12CommandProcessor& cp, uint32_t render_w, uint32_t render_h,
+   }
+   if (!g.dir_resolved) {
+     g.dir = ResolveDir();
+-    g.log_path = nr::JoinPath(g.dir, L"acu_nr_bridge.log");
++    g.log_path = ResolveLogPath(g.dir);
+     g.dir_resolved = true;
+   }
+   if (!g.module && !g.load_failed && !LoadBridge()) return false;
 diff --git a/src/graphics/d3d12/texture_replacement.cpp b/src/graphics/d3d12/texture_replacement.cpp
 index b4a81c0..e99db08 100644
 --- a/src/graphics/d3d12/texture_replacement.cpp

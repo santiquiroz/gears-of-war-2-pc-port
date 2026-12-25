@@ -322,10 +322,7 @@ bool HasNeuralFilter() {
   const bool registered = rex::cvar::GetFlagInfo("gow2_nr_dir") != nullptr;
   const std::string dir = registered ? rex::cvar::Query<std::string>("gow2_nr_dir") : std::string{};
   std::error_code ec;
-  const auto data = recomplauncher::DataDir();
-  const auto bridge = dir.empty() && !data.empty() ? data / "nr" / "acu_nr_bridge.dll"
-                                                   : NeuralFilterBridgePath(dir, Environment("LOCALAPPDATA"));
-  return std::filesystem::exists(bridge, ec) && !ec;
+  return std::filesystem::exists(NeuralFilterBridgePath(dir, Environment("LOCALAPPDATA")), ec) && !ec;
 }
 #endif
 
