@@ -34,7 +34,7 @@ function ConvertTo-XmlText([string]$Text) { [Security.SecurityElement]::Escape($
 
 function New-StopTaskXml([datetime]$At) {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -Stop -LogFile `"$StopLogPath`""
+    $arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -Stop -LogFile `"$StopLogPath`"$StateDirArgument"
     @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">

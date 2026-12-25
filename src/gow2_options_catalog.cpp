@@ -346,15 +346,17 @@ void AddGraphicsUpscaling(std::vector<Setting>& out) {
       .help_en = "Direct3D takes the indexed draws (about 90 % of them), their state and their shaders straight "
                  "from the game's Direct3D calls; the rest still go through the emulated GPU commands. Console "
                  "commands replays every draw from the emulated GPU command stream. Automatic picks console "
-                 "commands on PC and on Mali phones, where they run faster, and Direct3D calls on other phones.",
+                 "commands on PC and on Mali phones, where they run faster, and Direct3D calls on other phones. On "
+                 "PC, Direct3D calls can halve the frame rate: leave it on Automatic.",
       .help_es = "Direct3D toma los draws indexados (cerca del 90 %), su estado y sus shaders directamente de las "
                  "llamadas Direct3D del juego; el resto aún pasa por los comandos de la GPU emulada. Comandos de "
                  "consola reproduce todos los draws desde el flujo de comandos de la GPU emulada. Automático elige "
                  "comandos de consola en PC y en teléfonos con Mali, donde corren más rápido, y llamadas Direct3D "
-                 "en los demás teléfonos.",
+                 "en los demás teléfonos. En PC, las llamadas Direct3D pueden dejar los FPS a la mitad: déjalo en "
+                 "Automático.",
       .choices = {
           C("auto", "Automatic", "Automático"),
-          C("on", "Direct3D calls (native)", "Llamadas Direct3D (nativo)"),
+          C("on", "Direct3D calls (slower on PC)", "Llamadas Direct3D (más lento en PC)"),
           C("off", "Console commands", "Comandos de consola"),
       }});
   out.push_back(Setting{

@@ -10,6 +10,7 @@ namespace rex::glue::user_config {
 
 struct ConfigDirInputs {
   std::filesystem::path exe_dir;
+  std::filesystem::path launcher_data;  // RECOMPLAUNCHER_DATA
   bool portable = false;
   std::filesystem::path gow2_home;
   std::filesystem::path local_app_data;

@@ -35,14 +35,23 @@ namespace {
 constexpr char kLogName[] = "gow2_crash.log";
 constexpr char kPrevLogName[] = "gow2_crash.prev.log";
 
-// Next to the program the player runs (GOW2_HOME, set by the single-file launcher), else
-// next to this exe. Returns the folder with a trailing '\'.
+// Under RecompLauncher, the logs folder of its data folder. Else next to the program the player runs
+// (GOW2_HOME, set by the single-file launcher), else next to this exe. Returns the folder with a trailing '\'.
 bool CrashBaseDir(char* out, size_t size) {
   if (!out || size < 2) {
     return false;
   }
   const DWORD cap = static_cast<DWORD>(size);
-  DWORD n = GetEnvironmentVariableA("GOW2_HOME", out, cap);
+  constexpr char kLogs[] = "\\logs\\";
+  DWORD n = GetEnvironmentVariableA("RECOMPLAUNCHER_DATA", out, cap);
+  if (n && n < cap) {
+    if (n + sizeof(kLogs) > cap) {
+      return false;
+    }
+    memcpy(out + n, kLogs, sizeof(kLogs));
+    return true;
+  }
+  n = GetEnvironmentVariableA("GOW2_HOME", out, cap);
   if (n && n < cap) {
     if (out[n - 1] != '\\') {
       if (n + 1 >= cap) {

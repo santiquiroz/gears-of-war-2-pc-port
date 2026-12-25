@@ -5,6 +5,8 @@
 [![Licencia: BSD-3-Clause](https://img.shields.io/github/license/santiquiroz/gears-of-war-2-pc-port?label=licencia)](LICENSE)
 [![Estrellas en GitHub](https://img.shields.io/github/stars/santiquiroz/gears-of-war-2-pc-port?style=social)](https://github.com/santiquiroz/gears-of-war-2-pc-port/stargazers)
 
+<a href="https://recomplauncher.com/game/gears-of-war-2-pc-port"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **Sitio web:** [santiquiroz.github.io/gears-of-war-2-pc-port/es](https://santiquiroz.github.io/gears-of-war-2-pc-port/es/)
 
 Gears of War 2 de Xbox 360, versión comercial, recompilado estáticamente desde el `default.xex` del propio jugador a código nativo x64 con el SDK de ReXGlue. El código del juego va recompilado, no emulado con JIT; el lado de la GPU sigue siendo un modelo de la GPU de la Xbox 360 en el SDK (stream de comandos, traducción de shaders en tiempo de ejecución y resolves a memoria del invitado; ver [docs/PERFORMANCE.md](docs/PERFORMANCE.md) §1 y §4 para qué es nativo hoy y qué no). Es necesario poseer el juego. Un port anterior hecho por fans ("Hollow") se construyó a partir de una versión de desarrollo filtrada de 2008; este ejecuta el juego comercial completo.
@@ -89,6 +91,8 @@ No pregunta si la carpeta del juego está dentro de la carpeta del exe o justo a
 ```text
 gow2.exe --game_data_root="C:\Games\GoW2"
 ```
+
+`--game` es un nombre corto de la misma opción.
 
 La primera vez que juegues en cooperativo por System Link, Windows pregunta si `gow2.exe` puede usar la red: permítelo, o los demás jugadores no encontrarán tu partida.
 

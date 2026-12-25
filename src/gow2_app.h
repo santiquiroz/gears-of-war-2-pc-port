@@ -36,6 +36,7 @@
 #include "gow2_mouse_aim.h"
 #include "gow2_options_actions.h"
 #include "gow2_options_overlay.h"
+#include "gow2_recomplauncher.h"
 #include "gow2_save_dir.h"
 #include "gow2_sha_table.h"
 #include "gow2_texture_pack_builder.h"
@@ -94,6 +95,7 @@ class Gow2App : public rex::ReXApp {
   }
 
   static std::filesystem::path AppHome() {
+    if (const auto data = rex::glue::recomplauncher::DataDir(); !data.empty()) return data;
 #ifdef _WIN32
     wchar_t buf[MAX_PATH * 2];
     const DWORD n = GetEnvironmentVariableW(L"GOW2_HOME", buf, MAX_PATH * 2);
@@ -607,12 +609,29 @@ class Gow2App : public rex::ReXApp {
     REXLOG_INFO("PCOPTIONS Options-menu entry {}", active ? "on" : "off");
   }
 
+  // The folder with user and cache in it: RecompLauncher's data folder, else %LOCALAPPDATA%\GearsOfWar2PC
+  // on Windows. Empty keeps the SDK's folders.
+  static std::filesystem::path DataHome() {
+    if (const auto data = rex::glue::recomplauncher::DataDir(); !data.empty()) return data;
+#ifdef _WIN32
+    if (wchar_t local[MAX_PATH]{}; GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) {
+      return std::filesystem::path(local) / L"GearsOfWar2PC";
+    }
+#endif
+    return {};
+  }
+
+  void OnConfigureLogging(rex::LogConfig& config) override {
+    if (const auto data = rex::glue::recomplauncher::DataDir(); !data.empty()) config.log_dir = data / "logs";
+  }
+
   void OnConfigurePaths(rex::PathConfig& paths) override {
 #if !defined(__ANDROID__)
     const rex::glue::user_config::ConfigDirInputs config_inputs = MakeConfigDirInputs();
     const std::filesystem::path config_dir = rex::glue::user_config::ChooseConfigDir(config_inputs);
     const rex::glue::user_config::PrepareResult config_result =
-        rex::glue::user_config::PrepareConfigFile(config_dir, config_inputs.exe_dir);
+        rex::glue::user_config::PrepareConfigFile(
+            config_dir, config_inputs.launcher_data.empty() ? config_inputs.exe_dir : config_dir);
     rex::glue::user_config::MigrateGamePathFile(config_dir, AppHome());
     user_config_dir_ = config_dir;
     // Shipped defaults load first; the SDK loads paths.config_path next and the player's values win.
@@ -621,14 +640,16 @@ class Gow2App : public rex::ReXApp {
     settings_startup_warning_ = !config_result.error.empty();
     settings_startup_message_ = SettingsStartupMessage(config_result, config_inputs.exe_dir);
 #endif
+    if (paths.game_data_root.empty()) {
+      const std::string game = rex::cvar::Query<std::string>("game");
+      paths.game_data_root = std::filesystem::path(std::u8string(game.begin(), game.end()));
+    }
     // Find the disc folder next to the exe so a double-click boots without --game_data_root.
     paths.game_data_root = ResolveContentRoot(paths.game_data_root);
     paths.update_data_root = paths.game_data_root / "$SystemUpdate";
-#ifdef _WIN32
     // An explicit --user_data_root (cache then defaults to its cache folder) or --cache_root wins:
     // one PC can run several instances, each with its own saves, profile and shader cache.
-    if (wchar_t local[MAX_PATH]{}; GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) {
-      const std::filesystem::path base = std::filesystem::path(local) / L"GearsOfWar2PC";
+    if (const std::filesystem::path base = DataHome(); !base.empty()) {
       const bool own_user_root = IsSetByPlayer("user_data_root");
       if (!own_user_root) paths.user_data_root = base / "user";
       if (!own_user_root && !IsSetByPlayer("cache_root")) paths.cache_root = base / "cache";
@@ -636,7 +657,6 @@ class Gow2App : public rex::ReXApp {
       std::filesystem::create_directories(paths.cache_root, ec);
       std::filesystem::create_directories(paths.user_data_root, ec);
     }
-#endif
     game_data_root_ = paths.game_data_root;
     cache_root_ = paths.cache_root;
     options_paths_.config_path = paths.config_path;
@@ -653,16 +673,18 @@ class Gow2App : public rex::ReXApp {
   }
 
   // The command line outranks gow2.toml: a test instance's --user_data_root keeps its own saves
-  // even when gow2.toml points gow2_save_dir at the player's cloud folder.
+  // even when gow2.toml points gow2_save_dir at the player's cloud folder. RecompLauncher backs up its own
+  // data folder, so the saves stay there.
   static bool UserDataRootOutranksSaveDir() {
+    if (!rex::glue::recomplauncher::DataDir().empty()) return true;
     return rex::cvar::GetFlagSource("user_data_root") > rex::cvar::GetFlagSource("gow2_save_dir");
   }
 
   static void ReportSaveDirOutranked(const std::filesystem::path& user_data_root) {
     if (rex::glue::SaveDirSetting().empty()) return;
     const std::u8string root = user_data_root.u8string();
-    REXLOG_INFO("gow2_save_dir ignored: --user_data_root keeps saves, profile settings and "
-                "achievements in {}",
+    REXLOG_INFO("gow2_save_dir ignored: --user_data_root or RecompLauncher keeps saves, profile settings "
+                "and achievements in {}",
                 std::string(root.begin(), root.end()));
   }
 
@@ -850,6 +872,7 @@ class Gow2App : public rex::ReXApp {
   static rex::glue::user_config::ConfigDirInputs MakeConfigDirInputs() {
     rex::glue::user_config::ConfigDirInputs inputs;
     inputs.exe_dir = rex::filesystem::GetExecutablePath().parent_path();
+    inputs.launcher_data = rex::glue::recomplauncher::DataDir();
     std::error_code ec;
     inputs.portable = std::filesystem::exists(inputs.exe_dir / "portable.txt", ec) && !ec;
 #ifdef _WIN32

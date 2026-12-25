@@ -189,6 +189,7 @@ bool MigrateOldConfig(const std::filesystem::path& config_path,
 }  // namespace
 
 std::filesystem::path ChooseConfigDir(const ConfigDirInputs& in) {
+  if (!in.launcher_data.empty()) return in.launcher_data;
   if (in.portable) return in.exe_dir;
   if (!in.gow2_home.empty()) return in.gow2_home;
   if (in.windows) {

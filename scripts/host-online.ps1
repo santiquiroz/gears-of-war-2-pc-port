@@ -20,6 +20,7 @@ param(
     [ValidateRange(2, 255)][int]$Players = 2,
     [switch]$AllowPermanent,
     [string]$LogFile = '',
+    [string]$StateDir = '',
     [switch]$Json
 )
 
@@ -55,7 +56,11 @@ $UpnpOnlyPermanentLeases = 725
 $AndroidConfigDir = '/sdcard/Android/data/com.santiquiroz.gow2recomp/files/'
 $DottedQuadPattern = '^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$'
 $ScriptPath = $PSCommandPath
-$StateDir = Join-Path $env:LOCALAPPDATA 'gow2-recomp'
+# Under RecompLauncher the state stays in its data folder; the scheduled -Stop has no such variable and
+# gets the folder as -StateDir.
+if (-not $StateDir -and $env:RECOMPLAUNCHER_DATA) { $StateDir = Join-Path $env:RECOMPLAUNCHER_DATA 'host-online' }
+$StateDirArgument = if ($StateDir) { " -StateDir `"$StateDir`"" } else { '' }
+if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'gow2-recomp' }
 $StatePath = Join-Path $StateDir 'host-online.json'
 $StopLogPath = Join-Path $StateDir 'host-online-stop.log'
 $StopTaskName = 'gow2 host-online stop'
