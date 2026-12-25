@@ -231,6 +231,7 @@ Versus funciona por System Link: en Multijugador pon el Tipo de partida en Syste
 
 ## Problemas conocidos
 
+- **Dónde poner el DLC ([#56](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/56)).** Pon cada carpeta de DLC extraído en `0000000000000000/4D53082D/00000002/` dentro de la [carpeta de datos del usuario](docs/SAVES.md#where-the-port-writes). En Windows la ruta predeterminada es `%LOCALAPPDATA%\GearsOfWar2PC\user`; en Android, `Android/data/com.santiquiroz.gow2recomp/files/gow2`. El port busca carpetas extraídas. La compatibilidad del DLC aún no se ha verificado y el soporte para Title Update 6 (*Road to Ruin*) sigue pendiente en [#13](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/13).
 - **«Bad Image ... rexruntime.dll ... 0xc0e90002» en Windows 11.** Es el Control inteligente de aplicaciones bloqueando las DLL de la versión publicada porque todavía no tienen firma de código; los archivos no están dañados. Desactivar el Control inteligente de aplicaciones (Seguridad de Windows → Control de aplicaciones y navegador) permite que el juego arranque, pero Windows no puede volver a activarlo sin reinstalar, así que decide teniendo eso en cuenta. Se está estudiando firmar las versiones.
 
 - **La puntería con el mouse cambió en la 0.1.1.** En la 0.1.0 el mouse se traducía a movimiento del stick derecho, y el juego ignoraba cualquier inclinación del stick menor al 30 % (su binding `DeadZone=0.3`). Ahora el mouse va por los ejes de mouse de PC del propio juego (`gow2_mouse_aim`), sin zona muerta, y los mandos conservan la puntería original. Las teclas todavía pasan por un mando emulado. Se agradece contar en un issue cómo se siente.
@@ -238,7 +239,7 @@ Versus funciona por System Link: en Multijugador pon el Tipo de partida en Syste
 - **Se reportó iluminación verdosa** en la piel, las luces y las llamas del menú; todavía no se reproduce en el PC de desarrollo. Se agradecen capturas en un issue.
 - **El cooperativo de tres o cuatro jugadores es nuevo.** La Etapa 2 se probó con cuatro copias en un mismo PC: los jugadores 3 y 4 conservan sus cuerpos y armas al cambiar de capítulo y viajar, reaparecen al morir, salen y vuelven a unirse, se restauran al cargar puntos de control, se ocultan durante las cinemáticas, no reciben daño a pie mientras un héroe conduce y el anfitrión los lleva junto a Marcus o Dom si quedan muy atrás. No se han probado las pantallas divididas, salir de un vehículo, la sección Ride-Reaver, unirse durante una cinemática, combates reales prolongados, cuatro PC por LAN o internet ni Android con 3 o más jugadores ([docs/COOP_N_PLAYERS.md](docs/COOP_N_PLAYERS.md)).
 - **Todos los jugadores necesitan la misma versión publicada.** Todos deben usar la misma versión; los ajustes cooperativos y el número de jugadores no tienen que coincidir: valen los del anfitrión. Desde la 0.4.8 las campañas de participantes con otra versión permanecen ocultas, también en partidas de dos jugadores.
-- Solo se ha jugado el Acto 1 completo; las pruebas cooperativas llegaron a los capítulos 13, 16 y 27 mediante viajes entre capítulos. El 2026-10-22 `scripts/chapter-sweep.ps1` viajó a cada uno de los 29 capítulos y jugó en cada uno un minuto de movimiento y disparos programados sin ningún fallo por función faltante; una pasada tuvo un timeout de la GPU (TDR) en el capítulo 23 que no se repitió en tres pasadas posteriores. Jugar los actos 2 a 5 de principio a fin sigue pendiente (issue #8).
+- Dos jugadores reportaron que completaron la campaña de principio a fin (actos 1–5; [#45](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/45) y [#8](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/8)). El 2026-10-22 `scripts/chapter-sweep.ps1` viajó a los 29 capítulos y jugó un minuto de movimiento y disparos programados en cada uno, sin fallos por funciones faltantes. Una pasada tuvo un timeout de la GPU (TDR) en el capítulo 23 que no se repitió en otras tres.
 - **El renderizador nativo deja manchas en algunas GPU** (RX 7900 XT, RX 9070 XT, RTX 3070 Ti; issue #26); desde la 0.3.15 Automático usa Emulado (EDRAM) en PC.
 
 ## Compilar desde el código fuente
@@ -251,7 +252,7 @@ Ver [BUILDING.md](BUILDING.md). Los scripts principales son `scripts/build.ps1`,
 
 ## Contribuir
 
-Las contribuciones son bienvenidas mediante pull requests en GitHub, un pull request por función o corrección. Ver [CONTRIBUTING.md](CONTRIBUTING.md) para las reglas. Los errores se reportan en issues con el `gow2_*.log` más reciente adjunto (en Android: Opciones de inicio > Compartir último registro).
+Las contribuciones son bienvenidas mediante pull requests en GitHub, un pull request por función o corrección. Ver [CONTRIBUTING.md](CONTRIBUTING.md) para las reglas. Los errores se reportan en issues con el `gow2_*.log` más reciente adjunto (en Android: Opciones de inicio > Compartir último registro). Si el juego se cierra inesperadamente en Windows, adjunta también `gow2_crash.log`, que está junto a `gow2.exe`, antes de volver a abrirlo; si ya lo reiniciaste una vez, adjunta `gow2_crash.prev.log`.
 
 ## Créditos
 

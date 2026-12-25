@@ -39,6 +39,7 @@
     <string name="launch_sgsr">Snapdragon GSR</string>
     <string name="launch_play">Jugar</string>
     <string name="launch_safe_mode">Modo seguro</string>
+    <string name="launch_safe_mode_hint">Solo para este inicio: driver del teléfono, memoria dispersa desactivada, resolución 1x, filtro bilineal y sombras de objetos desactivadas. El modo seguro no guarda cambios de los selectores. Usa Jugar para guardarlos.</string>
     <string name="launch_reset">Restablecer ajustes</string>
     <string name="launch_share_log">Compartir último registro</string>
     <string name="launch_no_log">No hay ningún registro disponible.</string>

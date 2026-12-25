@@ -1,6 +1,7 @@
 // gow2 - ReXGlue Recompiled Project
 //
-// Reads the gow2_test_input file and merges it into guest user 0's pad (gow2_test_input.h).
+// Reads the gow2_test_input* files and merges each one into its guest user's pad
+// (gow2_test_input.h): gow2_test_input drives user 0, _p2.._p4 drive users 1..3.
 
 #include "gow2_test_input.h"
 
@@ -41,6 +42,7 @@ struct PadFile {
   PadState pad;
   uint32_t packet_bump = 0;
   bool logged = false;
+  bool readable = false;
 };
 
 PadFile& TheFile() {
@@ -79,6 +81,7 @@ void Refresh(PadFile* file, const std::string& path, uint32_t user_index) {
   }
   if (!(pad == file->pad)) ++file->packet_bump;
   file->pad = pad;
+  file->readable = read;
 }
 
 void RefreshIfDue(PadFile* file, const std::string& path, uint32_t user_index) {
@@ -92,8 +95,10 @@ void ApplyForFile(uint8_t* base, uint32_t user_index, uint32_t state_addr, uint3
                   const std::string& path, PadFile& file) {
   std::lock_guard<std::mutex> hold(file.lock);
   RefreshIfDue(&file, path, user_index);
-  if (test_input::IsNeutral(file.pad)) return;
-  test_input::OverlayPad(guest::HostPtr(base, state_addr), file.pad, file.packet_bump, result);
+  if (!test_input::ShouldOverlayPad(user_index, file.readable, file.pad) ||
+      (*result == 0 && test_input::IsNeutral(file.pad))) return;
+  auto* state = state_addr ? guest::HostPtr(base, state_addr) : nullptr;
+  test_input::OverlayPad(state, file.pad, file.packet_bump, result);
 }
 
 }  // namespace

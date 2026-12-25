@@ -4,7 +4,7 @@
 
 It is on by itself (`gow2_widescreen = "auto"`) when the main display is wider than 16:9. Set `"off"`, or an aspect such as `"21:9"` or `"2.39"`, in `gow2.toml` and restart to change that. The
 game then draws a really wider picture: you see more to the left and right, nothing is stretched, and the
-black bars of a 16:9 picture on a 21:9 monitor are gone. On a 16:9 or narrower display nothing changes.
+black bars of a 16:9 picture on a 21:9 monitor are gone. On a 16:9 or narrower display nothing changes. On Vulkan, select **Graphics → Renderer → Native** for ultrawide. With the emulated renderer, `auto` stays at 16:9; forcing ultrawide can turn characters black even with Vulkan FSI ([#78](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/78)).
 
 ```toml
 gow2_widescreen = "auto"     # auto (default) | off | 21:9 | 16:10 | 2.39 ...
@@ -51,7 +51,7 @@ rectangles (hospital, chapter 2) or were cut off in horizontal bands. The layout
 (the top seven rows: the haze above y = 112 was missing), 0-283 at 1520, 0-371 at 1600 and 0-525 at 1680 (the top 25 rows, 400 px). Skipping the half-resolution
 draws, or turning the depth test of the haze draw off, removed the artifact at 1440 and 1680.
 
-The SDK now honours bit 11 of those bases (patch `sdk/patches/0021-edram-virtual-tiles.patch`): the pixel-shader-interlock (ROV) render
+The SDK honours bit 11 of those bases on Direct3D 12 (patch `sdk/patches/0026-edram-virtual-tiles.patch`): the pixel-shader-interlock (ROV) render
 target path, which NVIDIA and Intel GPUs use by default, emulates 4096 tiles (20 MB, times the resolution scale squared). Draws address all of
 them, and a resolve of a target in the second 2048 tiles reads them through extra views of the second half (the resolve shaders only
 address 2048 tiles from the start of their view). 4096 tiles hold up to 2640x704.

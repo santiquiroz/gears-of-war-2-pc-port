@@ -281,6 +281,8 @@ next start. Menu prompts update after a restart.
 | Co-op check | `net_beacon_gate` | on, off (advanced) | restart | all |
 | Network log | `system_link_trace` | on, off (advanced) | now | all |
 
+Four-player split-screen can open the campaign lobby, but players 3 and 4 can fail to join or spawn correctly ([#35](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/35)). For a four-player campaign, use [System Link](NETWORK_PLAY.md) with one copy per player.
+
 The "Host over the internet" page holds: Status (info), Keep open for
 (`gow2_host_lease_hours`: 2, 6, 12, 24 h), Open ports now (action), Close
 ports (action), Address friends use (`net_public_address`: text), Friends

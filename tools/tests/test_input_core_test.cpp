@@ -12,6 +12,7 @@ namespace {
 using rex::glue::test_input::OverlayPad;
 using rex::glue::test_input::PadState;
 using rex::glue::test_input::ParsePadLine;
+using rex::glue::test_input::ShouldOverlayPad;
 
 int g_checks = 0;
 int g_failures = 0;
@@ -101,6 +102,85 @@ void TestOverlayOnFailedCall() {
   Check(Be16(s, 12) == 0xFFFE, "RX is -2 in big-endian two's complement");
 }
 
+void TestShouldOverlayPad() {
+  const PadState pressed = ParsePadLine("A");
+  // P1 stays non-invasive: only a held button touches the real result.
+  Check(!ShouldOverlayPad(0, false, PadState{}), "P1 missing file never overlays");
+  Check(!ShouldOverlayPad(0, false, pressed), "P1 unreadable file never overlays");
+  Check(!ShouldOverlayPad(0, true, PadState{}), "P1 neutral file leaves the real result alone");
+  Check(ShouldOverlayPad(0, true, pressed), "P1 pressed file overlays");
+  Check(!ShouldOverlayPad(4, true, pressed), "no simulated pad past user 3");
+  // Extra users remain connected while their file is readable.
+  for (uint32_t user = 1; user <= 3; ++user) {
+    Check(!ShouldOverlayPad(user, false, PadState{}), "extra user missing file leaves input untouched");
+    Check(!ShouldOverlayPad(user, false, pressed), "extra user unreadable file leaves input untouched");
+    Check(ShouldOverlayPad(user, true, PadState{}), "extra user neutral file stays connected");
+    Check(ShouldOverlayPad(user, true, pressed), "extra user pressed file overlays");
+  }
+}
+
+void TestNeutralOverlayKeepsConnection() {
+  // A readable neutral file on a configured extra user must read as a connected
+  // pad, not DEVICE_NOT_CONNECTED, and repeated polls must not move the packet.
+  State s;
+  s.fill(0xAA);
+  uint32_t result = 0x48F;
+  OverlayPad(s.data(), PadState{}, 0, &result);
+  Check(result == 0, "neutral overlay on a failed call connects the pad");
+  Check(Be32(s, 0) == 0, "repeated neutral polls add zero to the packet number");
+  Check(Be16(s, 4) == 0 && s[6] == 0 && s[7] == 0, "neutral overlay holds no buttons or triggers");
+  Check(Be16(s, 8) == 0 && Be16(s, 10) == 0 && Be16(s, 12) == 0 && Be16(s, 14) == 0,
+        "neutral overlay holds centered sticks");
+}
+
+void TestNeutralOverlayPassesRealPadThrough() {
+  // A neutral file leaves a connected real pad untouched.
+  State s{};
+  PutBe16(&s, 0, 0);
+  s[3] = 41;
+  PutBe16(&s, 4, 0x2040);
+  s[6] = 9;
+  s[7] = 200;
+  PutBe16(&s, 8, 1200);
+  PutBe16(&s, 10, uint16_t(-300));
+  PutBe16(&s, 12, 777);
+  PutBe16(&s, 14, uint16_t(-1));
+  const State before = s;
+  uint32_t result = 0;
+  OverlayPad(s.data(), PadState{}, 0, &result);
+  Check(result == 0, "neutral overlay keeps a successful result");
+  Check(s == before, "neutral overlay leaves a connected real pad bit-identical");
+}
+
+void TestPressedToNeutralAdvancesPacketWithoutPresses() {
+  // Two fresh SDK polls for an extra user with no real pad: the runtime
+  // rewrites the state bytes and returns DEVICE_NOT_CONNECTED on every poll,
+  // so the second poll must renew both instead of merging into the first
+  // poll's buffer (reusing a successful buffer keeps the old buttons set).
+  State s;
+  s.fill(0xAA);
+  uint32_t result = 0x48F;
+  OverlayPad(s.data(), ParsePadLine("A RT LX=1"), 1, &result);
+  Check(result == 0 && Be16(s, 4) == 0x1000, "pressed overlay connects with the file's buttons");
+  const uint32_t packet = Be32(s, 0);
+  // Fresh failed poll: new SDK result plus unwritten bytes, as XamInputGetState
+  // delivers them. The hook bumps once per file change, so the release carries
+  // bump 2 after the pressed bump 1.
+  s.fill(0xAA);
+  result = 0x48F;
+  OverlayPad(s.data(), PadState{}, 2, &result);
+  Check(result == 0, "released buttons stay connected");
+  Check(Be16(s, 4) == 0 && s[7] == 0 && Be16(s, 8) == 0,
+        "released buttons clear without fabricating presses");
+  Check(Be32(s, 0) == packet + 1, "the release advances the packet number by the pad change");
+}
+
+void TestFileOverlayWithNoGuestState() {
+  uint32_t result = 0x48F;
+  OverlayPad(nullptr, PadState{}, 0, &result);
+  Check(result == 0x48F, "a null state query keeps the SDK result");
+}
+
 }  // namespace
 
 int main() {
@@ -109,6 +189,11 @@ int main() {
   TestAxes();
   TestOverlayMerges();
   TestOverlayOnFailedCall();
+  TestShouldOverlayPad();
+  TestNeutralOverlayKeepsConnection();
+  TestNeutralOverlayPassesRealPadThrough();
+  TestPressedToNeutralAdvancesPacketWithoutPresses();
+  TestFileOverlayWithNoGuestState();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

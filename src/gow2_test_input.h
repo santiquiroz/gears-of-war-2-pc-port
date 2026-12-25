@@ -32,6 +32,10 @@ PadState ParsePadLine(std::string_view line);
 
 bool IsNeutral(const PadState& pad);
 
+// A readable file keeps an extra simulated pad connected between presses
+// in GetState. A neutral file for user 0 leaves normal input alone.
+bool ShouldOverlayPad(uint32_t user_index, bool file_readable, const PadState& pad);
+
 bool CurrentPad(PadState* out);
 
 // state: a 16-byte big-endian XINPUT_STATE in host memory. A failed call (result != 0) is turned

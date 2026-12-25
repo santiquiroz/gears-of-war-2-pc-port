@@ -231,6 +231,7 @@ Versus works over System Link: in Multiplayer set Match Type to System Link, cre
 
 ## Known issues
 
+- **Where to put DLC ([#56](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/56)).** Put each extracted package folder under `0000000000000000/4D53082D/00000002/` inside the port's [user data folder](docs/SAVES.md#where-the-port-writes). On Windows that defaults to `%LOCALAPPDATA%\GearsOfWar2PC\user`; on Android, `Android/data/com.santiquiroz.gow2recomp/files/gow2`. The port looks for folders rather than raw packages. DLC compatibility is unverified, and support for Title Update 6 (*Road to Ruin*) is still tracked in [#13](https://github.com/santiquiroz/gears-of-war-2-pc-port/issues/13).
 - **"Bad Image ... rexruntime.dll ... 0xc0e90002" on Windows 11.** That is Smart App Control blocking the release's DLLs because they are not code-signed yet; the files are not damaged. Turning Smart App Control off (Windows Security → App & browser control) lets the game start, but Windows cannot turn it back on without a reinstall, so decide with that in mind. Signing the releases is being looked into.
 
 - **Mouse aim changed in 0.1.1.** In 0.1.0 the mouse was turned into a right-stick movement, and the game ignored any stick deflection under 30% (its `DeadZone=0.3` binding). Now the mouse goes through the game's own PC mouse axes (`gow2_mouse_aim`), with no dead zone, while controllers keep the game's own aiming. Keys still pass through an emulated controller. Reports of how it feels are welcome in an issue.
@@ -251,7 +252,7 @@ See [BUILDING.md](BUILDING.md). The main scripts are `scripts/build.ps1`, `scrip
 
 ## Contributing
 
-Contributions are welcome through pull requests on GitHub, one pull request per feature or fix. See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules. Bug reports go through issues with the newest `gow2_*.log` attached (on Android: Launch options > Share last log).
+Contributions are welcome through pull requests on GitHub, one pull request per feature or fix. See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules. Bug reports go through issues with the newest `gow2_*.log` attached (on Android: Launch options > Share last log). For a Windows crash, also attach `gow2_crash.log` from beside `gow2.exe` before restarting; if you already restarted once, attach `gow2_crash.prev.log` instead.
 
 ## Credits
 
