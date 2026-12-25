@@ -1,0 +1,91 @@
+diff --git a/src/graphics/d3d12/gow2_nr.cpp b/src/graphics/d3d12/gow2_nr.cpp
+index 83c4d2c..19df4f1 100644
+--- a/src/graphics/d3d12/gow2_nr.cpp
++++ b/src/graphics/d3d12/gow2_nr.cpp
+@@ -7,7 +7,9 @@
+ #include <cstddef>
+ #include <cstdlib>
+ #include <cstring>
++#include <filesystem>
+ #include <string>
++#include <system_error>
+ #include <utility>
+ #include <vector>
+ #include <windows.h>
+@@ -102,6 +104,17 @@ std::wstring ResolveDir() {
+   return nr::DefaultDir(env ? env : L"");
+ }
+ 
++// RecompLauncher's data folder holds everything the game writes, so the bridge logs there. The
++// bridge itself stays where the player installed it.
++std::wstring ResolveLogPath(const std::wstring& dir) {
++  const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++  if (!launcher_data || !*launcher_data) return nr::JoinPath(dir, L"acu_nr_bridge.log");
++  const std::filesystem::path logs = std::filesystem::path(launcher_data) / L"logs";
++  std::error_code ec;
++  std::filesystem::create_directories(logs, ec);
++  return (logs / L"acu_nr_bridge.log").wstring();
++}
++
+ std::string Utf8FromWide(const std::wstring& text) {
+   if (text.empty()) return {};
+   int chars = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
+@@ -376,7 +389,7 @@ bool NrPrepare(D3D12CommandProcessor& cp, uint32_t render_w, uint32_t render_h,
+   }
+   if (!g.dir_resolved) {
+     g.dir = ResolveDir();
+-    g.log_path = nr::JoinPath(g.dir, L"acu_nr_bridge.log");
++    g.log_path = ResolveLogPath(g.dir);
+     g.dir_resolved = true;
+   }
+   if (!g.module && !g.load_failed && !LoadBridge()) return false;
+diff --git a/src/graphics/d3d12/texture_replacement.cpp b/src/graphics/d3d12/texture_replacement.cpp
+index b4a81c0..e99db08 100644
+--- a/src/graphics/d3d12/texture_replacement.cpp
++++ b/src/graphics/d3d12/texture_replacement.cpp
+@@ -974,7 +974,14 @@ void TextureReplacementManager::PrepareHistoryCache() {
+     }
+ #endif
+     std::error_code ec;
+-    const auto logs = rex::filesystem::GetExecutableFolder() / "logs";
++    // The app writes its logs to RecompLauncher's data folder when the launcher starts it.
++    std::filesystem::path logs = rex::filesystem::GetExecutableFolder() / "logs";
++#ifdef _WIN32
++    const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++    if (launcher_data && *launcher_data) {
++      logs = std::filesystem::path(launcher_data) / "logs";
++    }
++#endif
+     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+     std::filesystem::directory_iterator it(logs, ec), end;
+     for (; !ec && it != end; it.increment(ec)) {
+diff --git a/src/ui/d3d12/d3d12_presenter.cpp b/src/ui/d3d12/d3d12_presenter.cpp
+index 1bb7c7f..f084c83 100644
+--- a/src/ui/d3d12/d3d12_presenter.cpp
++++ b/src/ui/d3d12/d3d12_presenter.cpp
+@@ -58,7 +58,12 @@ namespace rex::ui::d3d12 {
+ 
+ namespace {
+ 
+-std::filesystem::path ScreenshotPath() {
++std::filesystem::path ScreenshotFolder() {
++  // RecompLauncher's data folder holds everything the game writes.
++  const wchar_t* launcher_data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++  if (launcher_data && *launcher_data) {
++    return std::filesystem::path(launcher_data) / L"screenshots";
++  }
+   PWSTR pictures = nullptr;
+   HRESULT result = SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DEFAULT, nullptr, &pictures);
+   if (FAILED(result)) {
+@@ -66,6 +71,11 @@ std::filesystem::path ScreenshotPath() {
+   }
+   std::filesystem::path path = std::filesystem::path(pictures) / L"Gears of War 2 PC";
+   CoTaskMemFree(pictures);
++  return path;
++}
++
++std::filesystem::path ScreenshotPath() {
++  std::filesystem::path path = ScreenshotFolder();
+   std::filesystem::create_directories(path);
+   auto now = std::chrono::system_clock::now();
+   auto stamp = std::chrono::system_clock::to_time_t(now);

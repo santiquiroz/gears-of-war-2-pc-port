@@ -36,12 +36,17 @@ std::string ReadFile(const fs::path& path) {
 void TestChooseConfigDir() {
   user_config::ConfigDirInputs in;
   in.exe_dir = "exe";
+  in.launcher_data = "launcher-data";
   in.portable = true;
   in.gow2_home = "gow2-home";
   in.local_app_data = "local-app-data";
   in.xdg_config_home = "xdg";
   in.home = "home";
   in.windows = true;
+  Expect(user_config::ChooseConfigDir(in) == in.launcher_data,
+         "RecompLauncher's data folder wins, over portable.txt too");
+
+  in.launcher_data.clear();
   Expect(user_config::ChooseConfigDir(in) == in.exe_dir, "portable folder wins over all overrides");
 
   in.portable = false;

@@ -36,6 +36,13 @@ Steam Deck, the Game Mode launcher. For the saves, use one of the routes below.
 | Settings (`gow2.toml`) | next to `gow2.exe` | `.../files/gow2.toml` |
 | Logs | `logs\` next to `gow2.exe` | `.../files/logs` |
 
+**Started from RecompLauncher** (PC only): everything the game writes by itself goes in the folder the
+launcher names in `RECOMPLAUNCHER_DATA`, `recompdata` inside the game's folder: `user`, `cache`, `logs`,
+`screenshots` and `gow2.toml`. That wins over `portable.txt`, `GOW2_HOME` and `gow2_save_dir`. Mods and
+texture packs stay next to the game's program. Saves from a copy you started without the launcher are not
+moved: copy the contents of your old user data folder into `recompdata/user` to go on with them. With
+`RECOMPLAUNCHER=1` the game does not check for or install updates, since the launcher does.
+
 Where those come from: on Windows `Gow2App::OnConfigurePaths` (`src/gow2_app.h`) sets the user data
 and cache roots under `%LOCALAPPDATA%\GearsOfWar2PC`. On Android the activity sets `XDG_DATA_HOME`
 and `REX_EXECUTABLE_FOLDER` to the app's external files folder
