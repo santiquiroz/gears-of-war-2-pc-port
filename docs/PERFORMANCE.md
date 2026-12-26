@@ -58,6 +58,7 @@ numbers refer to that tree (`out\sdk-build\rexglue-sdk` after `scripts\build-sdk
 | Ryzen 9 7900X3D + RX 7800 XT | Chapter 2 hospital, 800x450 window, unlocked | Guest registers as C++ locals (section 5 #18) against the same tree without them, alternated A B B A | 184 and 177 fps with, 184 and 176 without: the same. `gow2.exe` 90.2 to 72.2 MB |
 | Same | Chapter 2 hospital, a window, unlocked, Vulkan (`gpu_backend = vulkan`), the 0.4.4 package | `vulkan_tight_render_area` (SDK 0089) switched live on, off, on, off, 30 s each | 192.9, 193.3, 193.0 and 192.5 fps: the same, as expected on a GPU that does not render in tiles; the same picture |
 | Same | Chapter 2 hospital, 720p internal, unlocked, VSync off, Vulkan, 2026-12-15 | 0.4.18 DLLs (0116) against 0117-0119 DLLs, ABAB, second `FRAMESTATS` window of each run | old 154.9 and 172.1 fps, new 159.1 and 152.1 fps: inside the run-to-run spread, no measurable gain in this GPU-bound scene and no pipeline failures in either (same error count); the constant/state caches target CPU-bound scenes, still to be measured there |
+| Same | 1440p internal with FSR 4, no frame generation or neural filter, native renderer, 2026-12-25 | 0.4.22 against 0.4.23, and 0.4.23 with VSync at 75 Hz | Unlocked: 172 fps in chapter 2 and 132 in chapter 5, the same in both versions, 99th percentile frame 7-10 ms. With VSync: 75.0 fps in both chapters, 95th percentile about 15.7 ms, 99th about 17 ms |
 
 The 7900 XT drop is about 20 ms for 4,300 draws, roughly 4.6 µs per draw: a CPU cost per draw on the
 GPU command thread (section 3.1), not pixels. That report was on 0.3.7, with the native front end on.
@@ -227,7 +228,7 @@ So nobody tries them again without a new reason:
 | Half scene resolution on the phone (`ScreenPercentage` 50) | About 25 % less GPU work for 75 % fewer pixels, and a very blurry picture |
 | Occlusion queries off on PC (`occlusion_query_enable = false`) | Inside the run-to-run spread in the hospital (RX 7800 XT, section 3.2); kept on |
 | Skip unchanged constant blocks by pointer on the front end path (prototype SDK patch 0064) | 133 and 151 fps against 143 and 148 without, inside the spread; not shipped |
-| Dynamic depth bias on Direct3D 12 (ReXGlue 84f1c44): the bias set per draw instead of in the pipeline | Slower on the RX 7800 XT, chapter 2, native renderer: median frame 3.92 and 3.96 ms with it, 3.79 and 3.82 ms without (same series, mirrored order). Not shipped |
+| Dynamic depth bias on Direct3D 12 (ReXGlue 84f1c44): the bias set per draw instead of in the pipeline | Slower on the RX 7800 XT, chapter 2 at 720p internal, native renderer: median frame 3.92 and 3.96 ms with it, 3.79 and 3.82 ms without (same series, mirrored order). Not shipped |
 | Only the bindings of an outdated texture looked up again (ReXGlue 510311a) | No gain in the same test: 247.3 and 246.9 fps with it, 250.6 and 251.4 without. Not shipped |
 | `gpu_worker_spin_us` on Linux (poll for a set time before the command thread waits, as on Android) | Not carried over: it gave nothing on the phone (section 5, #13), and WSL2 runs without a GPU cannot show the effect it targets |
 | ThinLTO for the generated game code and the SDK on Linux | The main guest thread 1 % fewer instructions a frame and the same cycles (WSL2, three alternated pairs); not shipped |
