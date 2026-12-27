@@ -686,6 +686,22 @@ void TestMarcusClonesSwapsOperand() {
   Expect(guest.U32(data + 0x86u) == marcus, "marcus clones operand swapped");
 }
 
+void TestMouseTurretGroupApplies() {
+  PatchGroup group = MouseTurretGroup();
+  FakeGuest guest = BuildForGroup(group);
+  GuestTables tables = guest.tables();
+  GuestAlloc alloc = [&guest](uint32_t size) { return guest.Alloc(size); };
+  GroupResult result = ApplyGroup(guest.base(), tables, group, 1, alloc);
+  Expect(result.applied, "mouse-turrets applies");
+  Expect(group.name == "mouse-turrets", "mouse-turrets name");
+  Expect(result.lines.size() == 1u, "mouse-turrets 1 line");
+  uint32_t func = guest.Path("GearGame.GearPC.PlayerDriving.ProcessViewRotation", "Function");
+  uint32_t data = guest.U32(func + 84u);
+  uint32_t turn = guest.Path("Engine.PlayerInput.aTurn", "FloatProperty");
+  Expect(guest.U32(data + 0x48Eu) == turn, "mouse-turrets +0x48E points at aTurn");
+  Expect(guest.U32(data + 0x535u) == turn, "mouse-turrets +0x535 points at aTurn");
+}
+
 void TestUnreadableTablesSkip() {
   PatchGroup group = CoopStage1Group(false);
   FakeGuest guest = BuildForGroup(group);
@@ -1301,6 +1317,7 @@ int main() {
   TestMaxDiffersSkipsGrow();
   TestAllocFailureSkips();
   TestMarcusClonesSwapsOperand();
+  TestMouseTurretGroupApplies();
   TestUnreadableTablesSkip();
   TestWideAndCaseInsensitiveNames();
   TestPlayersOutOfRangeSkips();

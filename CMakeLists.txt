@@ -25,6 +25,8 @@ set(GOW2_SOURCES
     src/gow2_vulkan_probe.cpp
     src/gow2_native_frontend.cpp
     src/gow2_mouse_aim.cpp
+    src/gow2_mouse_turrets.cpp
+    src/gow2_mouse_turrets_plan.cpp
     src/gow2_gyro.cpp
     src/gow2_key_names.cpp
     src/gow2_native_bindings.cpp
@@ -197,6 +199,13 @@ add_executable(gow2_coop_leash_test EXCLUDE_FROM_ALL
     src/gow2_coop_leash_plan.cpp
 )
 target_include_directories(gow2_coop_leash_test PRIVATE src)
+
+# Host-side test of the mouse turret planner on synthetic data (no game data, no SDK).
+add_executable(gow2_mouse_turrets_test EXCLUDE_FROM_ALL
+    tools/tests/mouse_turrets_test.cpp
+    src/gow2_mouse_turrets_plan.cpp
+)
+target_include_directories(gow2_mouse_turrets_test PRIVATE src)
 
 # Host-side test of the co-op request rules: friendly-fire vote and Go to player 1 (pure).
 add_executable(gow2_coop_requests_test EXCLUDE_FROM_ALL

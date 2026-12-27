@@ -7,6 +7,7 @@
 #include "gow2_mouse_aim.h"
 #include "gow2_gyro.h"
 #include "gow2_host_ui.h"
+#include "gow2_mouse_turrets.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -270,7 +271,14 @@ void ProcessInputHook(PPCContext& ctx, uint8_t* base) {
   const double delta_time = ctx.f1.f64;
   const uint32_t viewport = ctx.r3.u32;
   const MouseCounts counts = DrainMouseBank();
-  gyro::LookAxes axes = MouseLookAxes(counts);
+  const gyro::LookAxes mouse_axes = MouseLookAxes(counts);
+  double turret_scale = 1.0;
+  if (!HostUiOpen() && viewport != 0) {
+    const uint32_t client = LoadGuestU32(base, viewport + kViewportClientOff);
+    if (client != 0)
+      turret_scale = mouse_turrets::PrepareMouseLook(base, client, MouseLookedLast());
+  }
+  gyro::LookAxes axes{mouse_axes.x * turret_scale, mouse_axes.y * turret_scale};
   const gyro::LookAxes gyro_axes = TakeGyroLookAxes(delta_time, base);
   axes.x += gyro_axes.x;
   axes.y += gyro_axes.y;

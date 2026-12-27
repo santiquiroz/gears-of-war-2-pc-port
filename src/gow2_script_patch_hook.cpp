@@ -79,6 +79,8 @@ REXCVAR_DEFINE_BOOL(gow2_coop_requests, true, "Coop",
                     "player 1) and apply friendly fire when every player opts in (rows RQ-1 and "
                     "FF-1); off keeps ServerMutate and ReduceDamage retail");
 
+REXCVAR_DECLARE(bool, gow2_mouse_turrets);
+
 namespace rex::glue {
 
 static_assert(guest::PhysicalHostOffset(0xDFFFFFFFu) ==
@@ -356,6 +358,11 @@ void ApplyStartupScriptPatches(PPCContext& ctx, uint8_t* base) {
     std::vector<script_patch::StackEntry> unused;
     ApplyAndLogGroup(base, script_patch::Split4Group(), 4, alloc,
                      "split-screen stays at two players", unused);
+  }
+  if (REXCVAR_GET(gow2_mouse_turrets)) {
+    std::vector<script_patch::StackEntry> unused;
+    ApplyAndLogGroup(base, script_patch::MouseTurretGroup(), 1, alloc,
+                     "the mouse cannot look behind in the Reaver", unused);
   }
   if (players < kFirstCoopCount || players > kLastCoopCount) {
     REXLOG_INFO("SCRIPTPATCH coop: off (gow2_coop_players={})", players);
