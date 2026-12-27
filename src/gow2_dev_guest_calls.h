@@ -26,6 +26,9 @@ constexpr uint32_t kMaxCommandChars = 400;
 constexpr uint32_t kMaxResultChars = 512;
 constexpr uint32_t kParmsBytes = 1024;
 constexpr uint32_t kMaxNameChars = 128;
+constexpr uint32_t kWorldPointer = 0x8312380C;
+constexpr uint32_t kDestroyActor = 0x824C4790;
+constexpr uint32_t kSetActorLocation = 0x824C5780;
 
 bool Invoke(const PPCContext& ctx, uint8_t* base, uint32_t function,
             std::initializer_list<uint64_t> gprs, uint32_t* r3_out = nullptr);
@@ -42,6 +45,9 @@ bool ProcessEvent(const PPCContext& ctx, uint8_t* base, uint32_t object, uint32_
 bool ProcessEventWithParms(const PPCContext& ctx, uint8_t* base, uint32_t object, uint32_t function,
                            const std::vector<uint8_t>& parms_in, std::vector<uint8_t>* parms_out,
                            uint32_t out_bytes);
+bool DestroyActor(const PPCContext& ctx, uint8_t* base, uint32_t actor);
+bool SetActorLocation(const PPCContext& ctx, uint8_t* base, uint32_t actor, float x, float y,
+                      float z);
 bool GuardedRun(void (*fn)(void* arg), void* arg);
 
 template <class F>

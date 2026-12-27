@@ -507,7 +507,12 @@ void RemovePresentTanks(const std::vector<LeashPc>& pcs, TankState* state,
 }
 
 bool DrivesTank(const LeashPc& extra, uint32_t vehicle) {
-  return extra.pawn != 0 && extra.pawn == vehicle;
+  return extra.pawn != 0 && (extra.pawn == vehicle || extra.ride == vehicle);
+}
+
+bool DrivesOwnTank(const LeashPc& extra, const TankState& state) {
+  const auto it = state.tanks.find(extra.pc);
+  return it != state.tanks.end() && DrivesTank(extra, it->second);
 }
 
 void CountTankFarSecond(const LeashPc& extra, const LeashPc& driver, uint32_t vehicle,
@@ -522,6 +527,10 @@ void CountTankFarSecond(const LeashPc& extra, const LeashPc& driver, uint32_t ve
 void PlanDrivingExtra(const LeashPc& extra, const LeashPc& driver, uint32_t vehicle,
                       const LeashConfig& config, TankState* state,
                       std::vector<TankOrder>* orders) {
+  if (extra.ride_class == kReaverClass) {
+    state->far_seconds[extra.pc] = 0;
+    return;
+  }
   const float distance = Distance(extra, driver.x, driver.y, driver.z);
   if (distance <= config.distance) {
     state->far_seconds[extra.pc] = 0;
@@ -560,12 +569,46 @@ const LeashPc* FindTankDriver(const std::vector<LeashPc>& pcs) {
   for (const LeashPc& pc : pcs) {
     if (IsHeroClass(pc.dpc) && pc.pawn_class == kTankClass) return &pc;
   }
+  for (const LeashPc& pc : pcs) {
+    if (IsHeroClass(pc.dpc) && pc.pawn != 0 && pc.ride != 0 && pc.ride_class == kReaverClass) {
+      return &pc;
+    }
+  }
   return nullptr;
 }
 
 void NoteTankFailure(uint32_t extra_pc, TankState* state) {
   if (state == nullptr) return;
   state->retry_seconds[extra_pc] = kTankRetrySeconds;
+}
+
+bool RestartCandidate(const LeashPc& pc) { return !IsHeroClass(pc.dpc) && pc.stranded; }
+
+void DropGoneRestarts(const std::vector<LeashPc>& pcs, std::map<uint32_t, int>* stranded_seconds) {
+  for (auto it = stranded_seconds->begin(); it != stranded_seconds->end();) {
+    if (PcListed(pcs, it->first)) {
+      ++it;
+    } else {
+      it = stranded_seconds->erase(it);
+    }
+  }
+}
+
+std::vector<uint32_t> PlanRestarts(const std::vector<LeashPc>& pcs,
+                                   std::map<uint32_t, int>* stranded_seconds) {
+  std::vector<uint32_t> out;
+  if (stranded_seconds == nullptr) return out;
+  DropGoneRestarts(pcs, stranded_seconds);
+  for (const LeashPc& pc : pcs) {
+    if (!RestartCandidate(pc)) {
+      stranded_seconds->erase(pc.pc);
+      continue;
+    }
+    if (++(*stranded_seconds)[pc.pc] < kStrandedSeconds) continue;
+    (*stranded_seconds)[pc.pc] = 0;
+    out.push_back(pc.pc);
+  }
+  return out;
 }
 
 std::vector<TankOrder> PlanTanks(const std::vector<LeashPc>& pcs, const LeashConfig& config,

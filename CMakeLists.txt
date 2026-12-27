@@ -51,6 +51,8 @@ set(GOW2_SOURCES
     src/gow2_coop_leash.cpp
     src/gow2_coop_pull.cpp
     src/gow2_coop_tanks.cpp
+    src/gow2_coop_escort_plan.cpp
+    src/gow2_coop_escort.cpp
     src/gow2_coop_requests_plan.cpp
     src/gow2_coop_requests.cpp
     src/gow2_cine_hint_plan.cpp
@@ -199,6 +201,13 @@ add_executable(gow2_coop_leash_test EXCLUDE_FROM_ALL
     src/gow2_coop_leash_plan.cpp
 )
 target_include_directories(gow2_coop_leash_test PRIVATE src)
+
+# Host-side test of the Reaver escort formation planner (no game data, no SDK).
+add_executable(gow2_coop_escort_test EXCLUDE_FROM_ALL
+    tools/tests/coop_escort_test.cpp
+    src/gow2_coop_escort_plan.cpp
+)
+target_include_directories(gow2_coop_escort_test PRIVATE src)
 
 # Host-side test of the mouse turret planner on synthetic data (no game data, no SDK).
 add_executable(gow2_mouse_turrets_test EXCLUDE_FROM_ALL

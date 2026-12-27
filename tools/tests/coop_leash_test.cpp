@@ -13,6 +13,7 @@
 namespace {
 
 using rex::glue::coop_leash::FallbackOffsets;
+using rex::glue::coop_leash::DrivesOwnTank;
 using rex::glue::coop_leash::FindTankDriver;
 using rex::glue::coop_leash::GodOrders;
 using rex::glue::coop_leash::LeashConfig;
@@ -22,6 +23,7 @@ using rex::glue::coop_leash::NoteTankFailure;
 using rex::glue::coop_leash::PickAnchor;
 using rex::glue::coop_leash::PlanGodMode;
 using rex::glue::coop_leash::PlanPulls;
+using rex::glue::coop_leash::PlanRestarts;
 using rex::glue::coop_leash::PlanTanks;
 using rex::glue::coop_leash::PullOrder;
 using rex::glue::coop_leash::PullReason;
@@ -101,6 +103,42 @@ LeashPc MakeVehicleExtra(float x) {
   LeashPc out = MakeExtra(x);
   out.pawn_class = "Vehicle_Centaur";
   out.riding = true;
+  return out;
+}
+
+LeashPc MakeReaverMarcus(float x, uint32_t ride) {
+  LeashPc out = MakeHero(kMarcusPc, kMarcusPawn, "GearPawn_COGMarcus", x);
+  out.pawn_class = "GearWeaponPawn";
+  out.riding = true;
+  out.ride = ride;
+  out.ride_class = "Vehicle_RideReaver";
+  return out;
+}
+
+LeashPc MakeReaverDom(float x, uint32_t ride) {
+  LeashPc out = MakeHero(kDomPc, kDomPawn, "GearPawn_COGDom", x);
+  out.pawn_class = "GearWeaponPawn";
+  out.riding = true;
+  out.ride = ride;
+  out.ride_class = "Vehicle_RideReaver";
+  return out;
+}
+
+LeashPc MakeReaverExtra(float x, uint32_t ride) {
+  LeashPc out = MakeExtraAt(kExtraPc, 1003, x);
+  out.pawn_class = "GearWeaponPawn";
+  out.riding = true;
+  out.ride = ride;
+  out.ride_class = "Vehicle_RideReaver";
+  return out;
+}
+
+LeashPc MakeCentaurGunnerMarcus(float x, uint32_t ride) {
+  LeashPc out = MakeHero(kMarcusPc, kMarcusPawn, "GearPawn_COGMarcus", x);
+  out.pawn_class = "GearWeaponPawn";
+  out.riding = true;
+  out.ride = ride;
+  out.ride_class = "Vehicle_Centaur";
   return out;
 }
 
@@ -741,6 +779,169 @@ void TestTankCapOfSix() {
   Check(orders[0].extra_pc == 200, "the spawn names the waiting extra");
 }
 
+void TestTankReaverSpawn() {
+  const std::vector<LeashPc> pcs{MakeReaverMarcus(0, 500), MakeExtra(5000)};
+  Check(FindTankDriver(pcs) != nullptr, "Marcus in a Reaver minigun is the tank driver");
+  if (FindTankDriver(pcs) != nullptr) {
+    Check(FindTankDriver(pcs)->pc == kMarcusPc, "the Reaver driver is Marcus");
+  }
+  TankState state;
+  const LeashConfig config;
+  const std::vector<TankOrder> orders = PlanTanks(pcs, config, &state);
+  Check(orders.size() == 1, "a Reaver driver plus an extra on foot gives one tank order");
+  if (orders.size() != 1) return;
+  Check(orders[0].action == TankAction::kSpawn, "the Reaver order spawns a tank");
+  Check(orders[0].extra_pc == kExtraPc, "the Reaver spawn names the extra");
+  Check(orders[0].hero_pc == kMarcusPc, "the Reaver spawn names Marcus");
+  Check(orders[0].vehicle == 0, "a Reaver spawn names no vehicle");
+}
+
+void TestTankReaverDrivingClose() {
+  LeashPc extra = MakeReaverExtra(100, 777);
+  TankState state;
+  state.tanks[kExtraPc] = 777;
+  const std::vector<LeashPc> pcs{MakeReaverMarcus(0, 500), extra};
+  const LeashConfig config;
+  Check(PlanTanks(pcs, config, &state).empty(), "an extra in his own Reaver close gets nothing");
+  Check(state.far_seconds[kExtraPc] == 0, "a close Reaver driver keeps a zero far counter");
+}
+
+void TestOwnTankSeatChanges() {
+  TankState state;
+  LeashPc extra = MakeReaverExtra(100, 777);
+  Check(!DrivesOwnTank(extra, state),
+        "an unregistered Reaver does not qualify for teleport respawn");
+  state.tanks[kExtraPc] = 777;
+  Check(extra.pawn != 777, "the minigun pawn differs from its Reaver");
+  Check(DrivesOwnTank(extra, state),
+        "the registered Reaver minigun qualifies for teleport respawn");
+  extra.ride = 888;
+  Check(!DrivesOwnTank(extra, state),
+        "another Reaver does not qualify for teleport respawn");
+  extra.pawn = 777;
+  Check(DrivesOwnTank(extra, state),
+        "the registered vehicle pawn still qualifies for teleport respawn");
+  extra.pawn = 0;
+  extra.ride = 777;
+  Check(!DrivesOwnTank(extra, state),
+        "a missing pawn does not qualify for teleport respawn");
+  extra = MakeReaverExtra(100, 777);
+  ++extra.pc;
+  Check(!DrivesOwnTank(extra, state),
+        "another player's registered Reaver does not qualify for teleport respawn");
+}
+
+void TestTankReaverNeverRespawns() {
+  TankState state;
+  state.tanks[kExtraPc] = 777;
+  const LeashConfig config;
+  const std::vector<LeashPc> near{MakeReaverMarcus(0, 500), MakeReaverExtra(9000, 777)};
+  for (int i = 0; i < 20; ++i) {
+    Check(PlanTanks(near, config, &state).empty(), "a Reaver 9000 away never respawns");
+  }
+  Check(state.far_seconds[kExtraPc] == 0, "a Reaver at 9000 keeps a zero far counter");
+  const std::vector<LeashPc> far{MakeReaverMarcus(0, 500), MakeReaverExtra(50000, 777)};
+  for (int i = 0; i < 20; ++i) {
+    Check(PlanTanks(far, config, &state).empty(), "a Reaver 50000 away never respawns");
+  }
+  Check(state.far_seconds[kExtraPc] == 0, "a Reaver at 50000 keeps a zero far counter");
+}
+
+LeashPc MakeStrandedExtra(float x) {
+  LeashPc out = MakeExtra(x);
+  out.pawn = 0;
+  out.stranded = true;
+  return out;
+}
+
+void TestPlanRestartsAfterThreeSeconds() {
+  const std::vector<LeashPc> pcs{MakeMarcus(0), MakeStrandedExtra(5000)};
+  std::map<uint32_t, int> seconds;
+  Check(PlanRestarts(pcs, &seconds).empty(), "a stranded extra waits on call 1");
+  Check(PlanRestarts(pcs, &seconds).empty(), "a stranded extra waits on call 2");
+  const std::vector<uint32_t> third = PlanRestarts(pcs, &seconds);
+  Check(third.size() == 1, "a stranded extra restarts on call 3");
+  if (third.size() == 1) Check(third[0] == kExtraPc, "the restart names the extra");
+  Check(PlanRestarts(pcs, &seconds).empty(), "a restarted extra waits on call 4");
+  Check(PlanRestarts(pcs, &seconds).empty(), "a restarted extra waits on call 5");
+  const std::vector<uint32_t> sixth = PlanRestarts(pcs, &seconds);
+  Check(sixth.size() == 1, "a stranded extra restarts again on call 6");
+  if (sixth.size() == 1) Check(sixth[0] == kExtraPc, "the second restart names the extra");
+}
+
+void TestPlanRestartsInterrupted() {
+  LeashPc extra = MakeStrandedExtra(5000);
+  std::vector<LeashPc> pcs{MakeMarcus(0), extra};
+  std::map<uint32_t, int> seconds;
+  Check(PlanRestarts(pcs, &seconds).empty(), "an interrupted extra waits on call 1");
+  Check(PlanRestarts(pcs, &seconds).empty(), "an interrupted extra waits on call 2");
+  extra.stranded = false;
+  extra.pawn = kExtraPawn;
+  pcs[1] = extra;
+  Check(PlanRestarts(pcs, &seconds).empty(), "a recovered extra never restarts");
+  extra.stranded = true;
+  extra.pawn = 0;
+  pcs[1] = extra;
+  Check(PlanRestarts(pcs, &seconds).empty(), "a stranded extra waits after recovery 1");
+  Check(PlanRestarts(pcs, &seconds).empty(), "a stranded extra waits after recovery 2");
+}
+
+void TestPlanRestartsHeroesNever() {
+  LeashPc marcus = MakeMarcus(0);
+  marcus.pawn = 0;
+  marcus.stranded = true;
+  LeashPc dom = MakeDom(0);
+  dom.pawn = 0;
+  dom.stranded = true;
+  const std::vector<LeashPc> pcs{marcus, dom};
+  std::map<uint32_t, int> seconds;
+  bool ordered = false;
+  for (int i = 0; i < 10; ++i) {
+    if (!PlanRestarts(pcs, &seconds).empty()) ordered = true;
+  }
+  Check(!ordered, "stranded heroes never restart");
+}
+
+void TestPlanRestartsPrunesMissing() {
+  const std::vector<LeashPc> both{MakeMarcus(0), MakeStrandedExtra(5000)};
+  std::map<uint32_t, int> seconds;
+  PlanRestarts(both, &seconds);
+  PlanRestarts(both, &seconds);
+  Check(seconds.find(kExtraPc) != seconds.end(), "a stranded extra is tracked");
+  const std::vector<LeashPc> alone{MakeMarcus(0)};
+  Check(PlanRestarts(alone, &seconds).empty(), "Marcus alone gives no restart");
+  Check(seconds.find(kExtraPc) == seconds.end(), "a pc that disappears is erased");
+  Check(PlanRestarts(both, nullptr).empty(), "a null map gives no restart");
+}
+
+void TestTankReaverNoDriverRemoves() {
+  TankState state;
+  state.tanks[kExtraPc] = 777;
+  const std::vector<LeashPc> pcs{MakeMarcus(0), MakeExtra(1000)};
+  const LeashConfig config;
+  const std::vector<TankOrder> orders = PlanTanks(pcs, config, &state);
+  Check(orders.size() == 1, "heroes on foot remove the Reaver");
+  if (orders.size() != 1) return;
+  Check(orders[0].action == TankAction::kRemove, "the order removes the Reaver");
+  Check(orders[0].vehicle == 777, "the remove names the Reaver");
+}
+
+void TestTankCentaurBeatsReaver() {
+  const std::vector<LeashPc> pcs{MakeReaverDom(9000, 600), MakeMarcusInCentaur(0),
+                                 MakeExtra(5000)};
+  const LeashPc* driver = FindTankDriver(pcs);
+  Check(driver != nullptr, "a Centaur and a Reaver still have a driver");
+  if (driver != nullptr) Check(driver->pc == kMarcusPc, "the Centaur hero wins over the Reaver");
+}
+
+void TestTankCentaurGunnerNotDriver() {
+  const std::vector<LeashPc> pcs{MakeCentaurGunnerMarcus(0, 500), MakeExtra(5000)};
+  Check(FindTankDriver(pcs) == nullptr, "a Centaur gunner without a Centaur driver drives nothing");
+  TankState state;
+  const LeashConfig config;
+  Check(PlanTanks(pcs, config, &state).empty(), "a Centaur gunner spawns no tank");
+}
+
 void TestFallbackOffsets() {
   const std::vector<std::pair<float, float>> offsets = FallbackOffsets();
   Check(offsets.size() == 24, "FallbackOffsets has 24 entries");
@@ -793,6 +994,17 @@ int main() {
   TestTankPcGoneRemoves();
   TestTankRetryBlocksSpawn();
   TestTankCapOfSix();
+  TestTankReaverSpawn();
+  TestTankReaverDrivingClose();
+  TestOwnTankSeatChanges();
+  TestTankReaverNeverRespawns();
+  TestPlanRestartsAfterThreeSeconds();
+  TestPlanRestartsInterrupted();
+  TestPlanRestartsHeroesNever();
+  TestPlanRestartsPrunesMissing();
+  TestTankReaverNoDriverRemoves();
+  TestTankCentaurBeatsReaver();
+  TestTankCentaurGunnerNotDriver();
   TestFallbackOffsets();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

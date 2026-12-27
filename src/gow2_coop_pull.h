@@ -25,9 +25,8 @@ bool RequestTeleportSpot(const PPCContext& ctx, uint8_t* base, uint32_t anchor_p
                          uint32_t mover_pawn);
 bool IsNear(const uint8_t* base, uint32_t pawn, float x, float y, float z, float max_distance);
 
-uint32_t FindSetLocation(const PPCContext& ctx, uint8_t* base, uint32_t pawn);
 // SetLocation, falling physics, and ClientSetLocation so a remote owner sees the move.
-bool PlaceAt(const PPCContext& ctx, uint8_t* base, uint32_t place_fn, uint32_t mover_pc,
-             uint32_t mover_pawn, float x, float y, float z);
+bool PlaceAt(const PPCContext& ctx, uint8_t* base, uint32_t mover_pc, uint32_t mover_pawn,
+             float x, float y, float z);
 
 }  // namespace rex::glue::coop_pull

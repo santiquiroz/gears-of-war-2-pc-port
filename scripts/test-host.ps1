@@ -5,7 +5,7 @@
 .DESCRIPTION
   1. The port's host test targets gow2_test_input_test, gow2_script_patch_test,
      gow2_script_patch_survival_test, gow2_save_dir_test, gow2_dev_commands_test,
-     gow2_coop_leash_test, gow2_mouse_turrets_test,
+     gow2_coop_leash_test, gow2_coop_escort_test, gow2_mouse_turrets_test,
      gow2_coop_requests_test, gow2_cine_hint_test, gow2_user_config_test, gow2_toml_edit_test, gow2_options_catalog_test,
      gow2_options_model_test, gow2_options_input_test, gow2_options_values_test,
      gow2_options_actions_test, gow2_fps_cap_test, gow2_gyro_math_test, gow2_audio_volume_test,
@@ -128,7 +128,7 @@ function Test-HostTargets([string]$build) {
     }
     $targets = 'gow2_test_input_test', 'gow2_script_patch_test', 'gow2_script_patch_survival_test',
         'gow2_save_dir_test', 'gow2_dev_commands_test', 'gow2_coop_leash_test',
-        'gow2_mouse_turrets_test', 'gow2_coop_requests_test', 'gow2_cine_hint_test',
+        'gow2_coop_escort_test', 'gow2_mouse_turrets_test', 'gow2_coop_requests_test', 'gow2_cine_hint_test',
         'gow2_user_config_test',
         'gow2_toml_edit_test', 'gow2_options_catalog_test', 'gow2_options_model_test',
         'gow2_options_input_test', 'gow2_options_values_test', 'gow2_options_actions_test',

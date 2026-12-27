@@ -763,17 +763,26 @@ Each item gives the evidence and then a candidate fix. Script changes are sized 
      default on Windows only). The Brumak (chapter 29) and the Act 1 Derrick
      convoy are not covered. The Derrick has no seats and needs item 4's teleport mirroring.
      Dormant before chapter 16 (Centaur). Ride-Reavers chapter 25. Crane chapters 27-28.
-   - Next (P2, design only): seat extras in a free Reaver seat 1 with `TryToDrive` when
-     `Driver != None` and `AnySeatAvailable()`. Eject them with `DriverLeave(true)` on the hero
-     exit.
    - Own Centaur (`gow2_coop_tanks`, 0.4.8). While a hero drives a Centaur, every player 3+ on
      foot gets his own Centaur next to the hero's (`COOPTANK <pc>: own Vehicle_Centaur next to
      <hero> (<forward>,<right>)`), driven via `TryToDrive`; a blocked spot tries the next offset
      and a total failure backs off for 5 s (`COOPTANK <pc>: no room for a Vehicle_Centaur next to
      <hero>`). When the section ends, the hero gets out, or a driver strays too far, the extra is
      moved next to the nearest hero (`COOPTANK <pc>: out of his Vehicle_Centaur (<reason>)` with
-     `no hero drives a tank`, `left the game` or `respawn`). Cinematics keep the tanks; only the
-     Centaur is handed out; Dom keeps the gun seat in Marcus's tank.
+     `no hero drives a tank`, `left the game` or `respawn`). Cinematics keep the tanks; Dom
+     keeps the gun seat in Marcus's tank.
+   - Own Reaver (`gow2_coop_tanks`). While a hero flies a Ride-Reaver, every player 3+
+     gets his own `Vehicle_RideReaver` (`COOPTANK <pc>: own Vehicle_RideReaver in formation
+     with <hero>`). `FindInterpMoveTrack` uses the lead's rail; `AdjustInterpTrackMove`
+     applies a fixed per-slot offset before the Reaver's own dodge adjustment.
+     The escort tick moves followers when the lead has no active rail. Both hooks and the tick
+     run on all machines because Reavers do not replicate position; everyone needs the same build.
+     Slots follow rider IDs and retain them through seat changes. Logs show `COOPESCORT <n>
+     escort(s) follow <lead>`, each adopted escort's slot/health/FOV, and `COOPESCORT none`.
+     An extra left without a body while driving (his checkpoint record names a Reaver that is
+     gone) is restarted through `GameInfo.RestartPlayer` after three seconds. `Destroy` and
+     `SetLocation` run through their native functions because `ProcessEvent` ignores natives with
+     their own opcode.
 9. **Loadout and look.** [V]
    - `SeqEvent_ChapterPoint` gives `MarcusInventory` only to Marcus pawns.
    - 25 `GiveInventory` links target heroes only.
