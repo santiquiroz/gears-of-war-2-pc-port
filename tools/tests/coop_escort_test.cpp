@@ -10,10 +10,14 @@
 namespace {
 
 using rex::glue::coop_escort::AssignSlots;
+using rex::glue::coop_escort::DecideEscortGate;
 using rex::glue::coop_escort::Escort;
+using rex::glue::coop_escort::EscortGate;
+using rex::glue::coop_escort::EscortSet;
 using rex::glue::coop_escort::FormationOffset;
 using rex::glue::coop_escort::PickLead;
 using rex::glue::coop_escort::PlaceInFormation;
+using rex::glue::coop_escort::PlanEscorts;
 using rex::glue::coop_escort::ReaverSeen;
 using rex::glue::coop_escort::Rot;
 using rex::glue::coop_escort::Vec3;
@@ -123,6 +127,45 @@ void TestAssignSlots() {
         "a null memory still orders the escorts");
 }
 
+void TestEscortGateHostNeedsAllThree() {
+  Check(DecideEscortGate(false, true, true, true) == EscortGate::kHost,
+        "host with tanks, leash and stage1 runs");
+  Check(DecideEscortGate(false, false, true, true) == EscortGate::kOff,
+        "host without tanks stays off");
+  Check(DecideEscortGate(false, true, false, true) == EscortGate::kOff,
+        "host without leash stays off");
+  Check(DecideEscortGate(false, true, true, false) == EscortGate::kOff,
+        "host without stage1 stays off");
+  Check(DecideEscortGate(false, false, false, false) == EscortGate::kOff,
+        "factory one/two-player games stay off");
+}
+
+void TestEscortGateClientFollowsHost() {
+  Check(DecideEscortGate(true, false, false, false) == EscortGate::kClient,
+        "client follows with factory settings");
+  Check(DecideEscortGate(true, true, true, true) == EscortGate::kClient,
+        "client follows with full settings");
+}
+
+void TestPlanEscortsWithoutLeadKeepsNoSlots() {
+  std::map<uint32_t, uint32_t> remembered;
+  const std::vector<ReaverSeen> seen{Seen(30, 7, true, 9), Seen(40, 5, true, 4)};
+  const EscortSet set = PlanEscorts(seen, &remembered);
+  Check(set.lead == 0, "spawned reavers alone give no lead");
+  Check(set.escorts.empty(), "no placed lead keeps no escort slots");
+}
+
+void TestPlanEscortsWithLeadAssignsSlots() {
+  std::map<uint32_t, uint32_t> remembered;
+  const std::vector<ReaverSeen> seen{Seen(10, 1, false), Seen(30, 7, true, 9),
+                                     Seen(40, 5, true, 4)};
+  const EscortSet set = PlanEscorts(seen, &remembered);
+  Check(set.lead == 10, "the placed reaver leads");
+  Check(set.escorts.size() == 2, "the spawned reavers get slots");
+  Check(SlotOf(set.escorts, 40) == 0 && SlotOf(set.escorts, 30) == 1,
+        "the lower rider id flies first");
+}
+
 }  // namespace
 
 int main() {
@@ -132,6 +175,10 @@ int main() {
   TestUnknownSlots();
   TestPickLead();
   TestAssignSlots();
+  TestEscortGateHostNeedsAllThree();
+  TestEscortGateClientFollowsHost();
+  TestPlanEscortsWithoutLeadKeepsNoSlots();
+  TestPlanEscortsWithLeadAssignsSlots();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

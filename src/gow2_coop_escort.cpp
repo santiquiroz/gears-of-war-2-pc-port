@@ -11,16 +11,20 @@
 #include <string>
 #include <vector>
 
+#include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc.h>
 
 #include "gow2_coop_escort_plan.h"
 #include "gow2_coop_tanks.h"
+#include "gow2_script_patch_groups.h"
 #include "gow2_dev_commands.h"
 #include "gow2_dev_guest_calls.h"
 #include "gow2_engine_tick.h"
 #include "gow2_guest.h"
+
+REXCVAR_DECLARE(bool, gow2_coop_leash);
 
 namespace rex::glue::coop_escort {
 namespace {
@@ -287,9 +291,10 @@ bool ScanReavers(uint8_t* base, uint32_t name_index, uint32_t* world,
 
 void UpdateEscorts(const std::vector<ReaverSeen>& seen) {
   State& state = EscortState();
-  state.lead = PickLead(seen);
+  const EscortSet set = PlanEscorts(seen, &state.rider_of);
+  state.lead = set.lead;
   state.slots.clear();
-  for (const Escort& escort : AssignSlots(seen, &state.rider_of)) {
+  for (const Escort& escort : set.escorts) {
     state.slots[escort.actor] = escort.slot;
   }
   for (auto it = state.on_rail.begin(); it != state.on_rail.end();) {
@@ -352,7 +357,21 @@ bool MoveOffRailEscorts(const PPCContext& ctx, uint8_t* base, uint32_t world,
 }
 
 void EscortTick(const PPCContext& ctx, uint8_t* base) {
-  if (!coop_tanks::Enabled()) {
+  bool is_client = false;
+  bool netmode_read = false;
+  auto read_netmode = [&] {
+    const uint32_t world_info = dev_commands::WorldInfoOf(base, dev_commands::kGameGlobals);
+    if (world_info == 0) return;
+    is_client = guest::LoadU8(base, world_info + dev_commands::layout::kWorldInfoNetMode) ==
+                dev_commands::layout::kNetModeClient;
+    netmode_read = true;
+  };
+  if (!guest_call::Guarded(read_netmode) || !netmode_read) {
+    ClearState(true);
+    return;
+  }
+  if (DecideEscortGate(is_client, coop_tanks::Enabled(), REXCVAR_GET(gow2_coop_leash),
+                       script_patch::CoopStage1Applied()) == EscortGate::kOff) {
     ClearState(true);
     return;
   }

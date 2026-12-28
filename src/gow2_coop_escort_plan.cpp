@@ -37,6 +37,23 @@ Vec3 PlaceInFormation(const Vec3& rail, const Rot& rot, int slot) {
           float(rail.z + fz * off.x + off.z)};
 }
 
+EscortGate DecideEscortGate(bool is_client, bool tanks_enabled, bool leash_enabled,
+                            bool stage1_applied) {
+  if (is_client) return EscortGate::kClient;
+  if (tanks_enabled && leash_enabled && stage1_applied) return EscortGate::kHost;
+  return EscortGate::kOff;
+}
+
+EscortSet PlanEscorts(const std::vector<ReaverSeen>& seen,
+                      std::map<uint32_t, uint32_t>* rider_of) {
+  EscortSet out;
+  out.lead = PickLead(seen);
+  std::vector<Escort> escorts = AssignSlots(seen, rider_of);
+  if (out.lead == 0) return out;
+  out.escorts = std::move(escorts);
+  return out;
+}
+
 uint32_t PickLead(const std::vector<ReaverSeen>& seen) {
   uint32_t lead = 0;
   uint32_t best = 0;

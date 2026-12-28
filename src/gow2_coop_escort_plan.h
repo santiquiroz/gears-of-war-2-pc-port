@@ -25,6 +25,19 @@ struct Escort {
   int slot = 0;
 };
 
+enum class EscortGate { kOff, kHost, kClient };
+
+EscortGate DecideEscortGate(bool is_client, bool tanks_enabled, bool leash_enabled,
+                            bool stage1_applied);
+
+struct EscortSet {
+  uint32_t lead = 0;
+  std::vector<Escort> escorts;
+};
+
+EscortSet PlanEscorts(const std::vector<ReaverSeen>& seen,
+                      std::map<uint32_t, uint32_t>* rider_of);
+
 Vec3 FormationOffset(int slot);
 Vec3 PlaceInFormation(const Vec3& rail, const Rot& rot, int slot);
 uint32_t PickLead(const std::vector<ReaverSeen>& seen);

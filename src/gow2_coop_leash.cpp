@@ -310,6 +310,7 @@ std::vector<uint8_t> RestartParms(uint32_t pc) {
 void RestartOne(const PPCContext& ctx, uint8_t* base, uint32_t game, uint32_t pc) {
   bool missing_name = false;
   bool missing_fn = false;
+  bool restarted = false;
   auto restart = [&] {
     static std::optional<uint64_t> name = guest_call::MakeName(ctx, base, "RestartPlayer", false);
     if (!name.has_value()) {
@@ -321,7 +322,7 @@ void RestartOne(const PPCContext& ctx, uint8_t* base, uint32_t game, uint32_t pc
       missing_fn = true;
       return;
     }
-    guest_call::ProcessEventWithParms(ctx, base, game, fn, RestartParms(pc), nullptr, 0);
+    restarted = guest_call::ProcessEventWithParms(ctx, base, game, fn, RestartParms(pc), nullptr, 0);
   };
   if (!guest_call::Guarded(restart)) {
     REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (guest call fault)",
@@ -335,6 +336,11 @@ void RestartOne(const PPCContext& ctx, uint8_t* base, uint32_t game, uint32_t pc
   }
   if (missing_fn) {
     REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (no RestartPlayer)",
+                PcName(base, pc));
+    return;
+  }
+  if (!restarted) {
+    REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (RestartPlayer failed)",
                 PcName(base, pc));
     return;
   }

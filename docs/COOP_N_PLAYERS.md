@@ -776,7 +776,12 @@ Each item gives the evidence and then a candidate fix. Script changes are sized 
      with <hero>`). `FindInterpMoveTrack` uses the lead's rail; `AdjustInterpTrackMove`
      applies a fixed per-slot offset before the Reaver's own dodge adjustment.
      The escort tick moves followers when the lead has no active rail. Both hooks and the tick
-     run on all machines because Reavers do not replicate position; everyone needs the same build.
+     are registered on all machines because Reavers do not replicate position; everyone needs
+     the same build. The tick stays idle unless `DecideEscortGate` allows it: on the host only
+     with `gow2_coop_tanks`, the leash and the Stage 1 patch applied, so solo and two-player
+     games with factory settings never touch a pawn; a client (`WorldInfo.NetMode == NM_Client`)
+     follows its host without checking its own settings. With no placed lead Reaver the tick
+     alters no actor and keeps no slots.
      Slots follow rider IDs and retain them through seat changes. Logs show `COOPESCORT <n>
      escort(s) follow <lead>`, each adopted escort's slot/health/FOV, and `COOPESCORT none`.
      An extra left without a body while driving (his checkpoint record names a Reaver that is

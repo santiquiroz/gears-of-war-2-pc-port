@@ -914,6 +914,36 @@ void TestPlanRestartsPrunesMissing() {
   Check(PlanRestarts(both, nullptr).empty(), "a null map gives no restart");
 }
 
+void TestPlanRestartsIgnoresUnconfirmedDpc() {
+  LeashPc empty = MakeStrandedExtra(5000);
+  empty.dpc.clear();
+  LeashPc none = MakeExtraAt(45, 0, 5000);
+  none.pawn = 0;
+  none.stranded = true;
+  none.dpc = "None";
+  const std::vector<LeashPc> pcs{MakeMarcus(0), empty, none};
+  std::map<uint32_t, int> seconds;
+  bool ordered = false;
+  for (int i = 0; i < 10; ++i) {
+    if (!PlanRestarts(pcs, &seconds).empty()) ordered = true;
+  }
+  Check(!ordered, "stranded with empty or None dpc never restarts");
+  Check(seconds.empty(), "unconfirmed dpc leaves no restart counters");
+}
+
+void TestPlanRestartsNeedsMissingPawn() {
+  LeashPc bodied = MakeStrandedExtra(5000);
+  bodied.pawn = kExtraPawn;
+  const std::vector<LeashPc> pcs{MakeMarcus(0), bodied};
+  std::map<uint32_t, int> seconds;
+  bool ordered = false;
+  for (int i = 0; i < 10; ++i) {
+    if (!PlanRestarts(pcs, &seconds).empty()) ordered = true;
+  }
+  Check(!ordered, "a stranded pc that keeps its pawn never restarts");
+  Check(seconds.empty(), "a stranded pc with a pawn leaves no restart counter");
+}
+
 void TestTankReaverNoDriverRemoves() {
   TankState state;
   state.tanks[kExtraPc] = 777;
@@ -1002,6 +1032,8 @@ int main() {
   TestPlanRestartsInterrupted();
   TestPlanRestartsHeroesNever();
   TestPlanRestartsPrunesMissing();
+  TestPlanRestartsIgnoresUnconfirmedDpc();
+  TestPlanRestartsNeedsMissingPawn();
   TestTankReaverNoDriverRemoves();
   TestTankCentaurBeatsReaver();
   TestTankCentaurGunnerNotDriver();

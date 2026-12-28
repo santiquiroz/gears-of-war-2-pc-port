@@ -1014,11 +1014,15 @@ void TestCoopClientHashIgnoresPlayers() {
 }
 
 void TestWireText() {
-  Expect(WireText("922e9cba37f9c51f") == "wire=2 coop-client=922e9cba37f9c51f", "wire text applied");
-  Expect(WireText("skipped") == "wire=2 coop-client=skipped", "wire text skipped");
-  Expect(StackHash(WireText("skipped")) == StackHash("wire=2 coop-client=skipped"),
+  Expect(WireText("922e9cba37f9c51f") == "wire=3 coop-client=922e9cba37f9c51f", "wire text applied");
+  Expect(WireText("skipped") == "wire=3 coop-client=skipped", "wire text skipped");
+  Expect(StackHash(WireText("skipped")) == StackHash("wire=3 coop-client=skipped"),
          "wire hash matches stack hash");
   Expect(StackHash(WireText("skipped")) != 0u, "wire hash nonzero");
+  Expect(StackHash(WireText("922e9cba37f9c51f")) != StackHash("wire=2 coop-client=922e9cba37f9c51f"),
+         "wire 3 applied incompatible with wire 2");
+  Expect(StackHash(WireText("skipped")) != StackHash("wire=2 coop-client=skipped"),
+         "wire 3 skipped incompatible with wire 2");
 }
 
 void TestCoopBodyGroupApplies() {

@@ -582,7 +582,7 @@ void NoteTankFailure(uint32_t extra_pc, TankState* state) {
   state->retry_seconds[extra_pc] = kTankRetrySeconds;
 }
 
-bool RestartCandidate(const LeashPc& pc) { return !IsHeroClass(pc.dpc) && pc.stranded; }
+bool RestartCandidate(const LeashPc& pc) { return IsExtra(pc) && pc.pawn == 0 && pc.stranded; }
 
 void DropGoneRestarts(const std::vector<LeashPc>& pcs, std::map<uint32_t, int>* stranded_seconds) {
   for (auto it = stranded_seconds->begin(); it != stranded_seconds->end();) {
