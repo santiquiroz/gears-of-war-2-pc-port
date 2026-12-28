@@ -1,0 +1,53 @@
+diff --git a/include/rex/graphics/d3d12/texture_cache.h b/include/rex/graphics/d3d12/texture_cache.h
+--- a/include/rex/graphics/d3d12/texture_cache.h
++++ b/include/rex/graphics/d3d12/texture_cache.h
+@@ -49,6 +49,8 @@
+     // Generations only grow, so this changes whenever either texture switches
+     // its backing resource (texture pack replacement on/off).
+     uint32_t descriptor_generation;
++    // srv_eviction_epoch_ when the key was written.
++    uint64_t srv_eviction_epoch;
+   };
+ 
+   // Sampler parameters that can be directly converted to a host sampler or used
+@@ -603,6 +605,9 @@
+   // submission index at the time of the change.
+   std::deque<std::pair<uint64_t, uint32_t>> retired_srv_descriptors_;
+   std::deque<std::pair<uint64_t, Microsoft::WRL::ComPtr<ID3D12Resource>>> retired_resources_;
++  // Grows when a texture that owned descriptors is destroyed: its recreation has the same key and
++  // generation but other descriptors, so stored TextureSRVKeys must expire.
++  uint64_t srv_eviction_epoch_ = 0;
+   // Replacement upload/creation failures already logged (once per hash).
+   std::unordered_set<uint64_t> replacement_failure_hashes_;
+ 
+diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_cache.cpp
+--- a/src/graphics/d3d12/texture_cache.cpp
++++ b/src/graphics/d3d12/texture_cache.cpp
+@@ -970,7 +970,8 @@
+       descriptor_generation +=
+           static_cast<D3D12Texture*>(binding->texture_signed)->descriptor_generation();
+     }
+-    if (key.descriptor_generation != descriptor_generation) {
++    if (key.descriptor_generation != descriptor_generation ||
++        key.srv_eviction_epoch != srv_eviction_epoch_) {
+       return false;
+     }
+   }
+@@ -982,6 +983,7 @@
+     size_t host_shader_binding_count) const {
+   for (size_t i = 0; i < host_shader_binding_count; ++i) {
+     TextureSRVKey& key = keys[i];
++    key.srv_eviction_epoch = srv_eviction_epoch_;
+     const TextureBinding* binding = GetValidTextureBinding(host_shader_bindings[i].fetch_constant);
+     if (!binding) {
+       key.key.MakeInvalid();
+@@ -1870,6 +1872,9 @@
+   // are not sealed by MarkAsUsed), and freeing it at once lets the next texture
+   // reuse the slot under those draws. Issue #44: blue/white weapons at
+   // resolution_scale 2 with the frame rate uncapped, when eviction churns.
++  if (!srv_descriptors_.empty()) {
++    ++d3d12_texture_cache.srv_eviction_epoch_;
++  }
+   const uint64_t submission = d3d12_texture_cache.command_processor_.GetCurrentSubmission();
+   for (const auto& descriptor_pair : srv_descriptors_) {
+     d3d12_texture_cache.DeferTextureDescriptorRelease(descriptor_pair.second, submission);
