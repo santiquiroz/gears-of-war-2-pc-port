@@ -17,6 +17,13 @@ std::string WireText(std::string_view coop_client_state) {
   return std::string("wire=3 coop-client=") + std::string(coop_client_state);
 }
 
+int ResolveCoopPlayerCount(int coop_players, uint32_t local_users, bool split4_applied) {
+  if (!split4_applied) return coop_players;
+  if (local_users < 3u || local_users > 4u) return coop_players;
+  const int local = static_cast<int>(local_users);
+  return coop_players >= local ? coop_players : local;
+}
+
 std::string StackText(int players, const std::vector<StackEntry>& entries) {
   std::string text = "players=" + std::to_string(players);
   for (const StackEntry& entry : entries) {

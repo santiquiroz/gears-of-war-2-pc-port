@@ -344,28 +344,33 @@ void ApplyStartupScriptPatches(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("SCRIPTPATCH startup script packages loaded");
   StartCoopCensus(base);
   ApplyUnlockChaptersPatch(ctx, base);
-  const int players = REXCVAR_GET(gow2_coop_players);
+  const int requested = REXCVAR_GET(gow2_coop_players);
   ApplyRequestGroups([&ctx, base](uint32_t size) { return GuestMalloc(ctx, base, size); }, base,
-                     players);
+                     requested);
   const script_patch::GuestAlloc alloc = [&ctx, base](uint32_t size) {
     return GuestMalloc(ctx, base, size);
   };
   std::vector<script_patch::StackEntry> stack;
   const GroupResult client = ApplyCoopClient(base, alloc, stack);
   PublishWireHash(client);
+  bool split4_applied = false;
   if (REXCVAR_GET(gow2_split4)) {
     // Local UI only (menus and player sync): like the request groups it stays out of the wire hash.
     std::vector<script_patch::StackEntry> unused;
-    ApplyAndLogGroup(base, script_patch::Split4Group(), 4, alloc,
-                     "split-screen stays at two players", unused);
+    const GroupResult split4 = ApplyAndLogGroup(base, script_patch::Split4Group(), 4, alloc,
+                                                "split-screen stays at two players", unused);
+    split4_applied = split4.applied;
   }
   if (REXCVAR_GET(gow2_mouse_turrets)) {
     std::vector<script_patch::StackEntry> unused;
     ApplyAndLogGroup(base, script_patch::MouseTurretGroup(), 1, alloc,
                      "the mouse cannot look behind in the Reaver", unused);
   }
+  const uint32_t local_users = rex::cvar::Query<uint32_t>("local_users");
+  const int players =
+      script_patch::ResolveCoopPlayerCount(requested, local_users, split4_applied);
   if (players < kFirstCoopCount || players > kLastCoopCount) {
-    REXLOG_INFO("SCRIPTPATCH coop: off (gow2_coop_players={})", players);
+    REXLOG_INFO("SCRIPTPATCH coop: off (gow2_coop_players={})", requested);
     return;
   }
   PatchGroup group = script_patch::CoopStage1Group(REXCVAR_GET(gow2_coop_marcus_clones));
