@@ -185,7 +185,7 @@ TeleportCheck BuildCheck(const TeleportScene& scene, const coop_leash::LeashPc& 
   check.campaign_host = campaign_host;
   check.player1_found = scene.player1.has_value();
   check.requester = ToTeleportPc(requester);
-  check.requester_in_own_tank = coop_tanks::DrivesOwnTank(requester.pc, requester.pawn);
+  check.requester_in_own_tank = coop_tanks::DrivesOwnTank(requester);
   check.seconds_since_last = seconds_since_last;
   if (!check.player1_found) return check;
   const coop_leash::LeashPc& player1 = scene.pcs[*scene.player1];
@@ -200,10 +200,8 @@ constexpr int kTankWideDirs[8][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0},
 
 bool TryFallbackPlace(const PPCContext& ctx, uint8_t* base, const coop_leash::LeashPc& mover,
                       const coop_leash::LeashPc& player1) {
-  const uint32_t place_fn = coop_pull::FindSetLocation(ctx, base, mover.pawn);
-  if (place_fn == 0) return false;
   for (const auto [dx, dy] : coop_leash::FallbackOffsets()) {
-    if (coop_pull::PlaceAt(ctx, base, place_fn, mover.pc, mover.pawn, player1.x + dx,
+    if (coop_pull::PlaceAt(ctx, base, mover.pc, mover.pawn, player1.x + dx,
                            player1.y + dy, player1.z + coop_leash::kFallbackRaiseZ)) {
       return true;
     }
@@ -211,7 +209,7 @@ bool TryFallbackPlace(const PPCContext& ctx, uint8_t* base, const coop_leash::Le
   if (!player1.riding) return false;
   for (float ring : kTankWideRings) {
     for (const auto& dir : kTankWideDirs) {
-      if (coop_pull::PlaceAt(ctx, base, place_fn, mover.pc, mover.pawn,
+      if (coop_pull::PlaceAt(ctx, base, mover.pc, mover.pawn,
                              player1.x + float(dir[0]) * ring, player1.y + float(dir[1]) * ring,
                              player1.z + coop_leash::kFallbackRaiseZ)) {
         return true;

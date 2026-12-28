@@ -10,6 +10,8 @@
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
 
+#include <cstring>
+
 #include "gow2_dev_commands.h"
 #include "gow2_guest.h"
 
@@ -149,6 +151,47 @@ bool ProcessEventWithParms(const PPCContext& ctx, uint8_t* base, uint32_t object
 
 bool ProcessEvent(const PPCContext& ctx, uint8_t* base, uint32_t object, uint32_t function) {
   return ProcessEventWithParms(ctx, base, object, function, {}, nullptr, 0);
+}
+
+// ProcessEvent skips natives that have their own opcode.
+bool DestroyActor(const PPCContext& ctx, uint8_t* base, uint32_t actor) {
+  if (actor == 0) return false;
+  bool destroyed = false;
+  auto work = [&] {
+    const uint32_t world = guest::LoadU32(base, kWorldPointer);
+    if (world == 0) return;
+    uint32_t r3 = 0;
+    if (!Invoke(ctx, base, kDestroyActor, {world, actor, 0, 1}, &r3)) return;
+    destroyed = r3 != 0;
+  };
+  if (!Guarded(work)) return false;
+  return destroyed;
+}
+
+bool SetActorLocation(const PPCContext& ctx, uint8_t* base, uint32_t actor, float x, float y,
+                      float z) {
+  if (actor == 0) return false;
+  bool moved = false;
+  auto work = [&] {
+    const uint32_t world = guest::LoadU32(base, kWorldPointer);
+    if (world == 0) return;
+    const uint32_t vec = Malloc(ctx, base, 16);
+    if (vec == 0) return;
+    uint32_t bx = 0, by = 0, bz = 0;
+    std::memcpy(&bx, &x, sizeof(bx));
+    std::memcpy(&by, &y, sizeof(by));
+    std::memcpy(&bz, &z, sizeof(bz));
+    guest::StoreU32(base, vec, bx);
+    guest::StoreU32(base, vec + 4, by);
+    guest::StoreU32(base, vec + 8, bz);
+    uint32_t r3 = 0;
+    const bool ok = Invoke(ctx, base, kSetActorLocation, {world, actor, vec, 0, 0, 0}, &r3);
+    Free(ctx, base, vec);
+    if (!ok) return;
+    moved = r3 != 0;
+  };
+  if (!Guarded(work)) return false;
+  return moved;
 }
 
 bool GuardedRun(void (*fn)(void* arg), void* arg) {

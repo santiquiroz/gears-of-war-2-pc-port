@@ -136,6 +136,9 @@ PatchGroup CoopStage1Group(bool marcus_clones);
 // The split-screen four-player group (rows SP4-1..SP4-4, issue #35), behind gow2_split4.
 PatchGroup Split4Group();
 
+// The mouse turret group (row MT-1), behind gow2_mouse_turrets.
+PatchGroup MouseTurretGroup();
+
 // Stable over runs and platforms: depends only on the rows and the player count.
 uint64_t GroupHash(const PatchGroup& group, int players);
 

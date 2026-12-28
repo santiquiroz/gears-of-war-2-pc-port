@@ -19,14 +19,13 @@ namespace {
 constexpr uint32_t kGearPcDefaultPawnClass = 1784;
 constexpr uint32_t kPcCinematicFlags = 864;
 constexpr uint32_t kCinematicModeMask = 0x00002000;
+constexpr uint32_t kWeaponPawnVehicle = 1344;
 constexpr uint32_t kControllerPawn = 444;
 constexpr uint32_t kPawnHealth = 692;
 constexpr uint32_t kActorHiddenFlags = 172;
 constexpr uint32_t kHiddenMask = 0x40000000;
 constexpr uint32_t kActorRotation = 96;
 constexpr uint8_t kPhysicsFalling = 2;
-constexpr uint32_t kSetLocationOutBytes = 16;
-constexpr uint32_t kSetLocationReturnOffset = 12;
 
 uint32_t FloatBits(float value) {
   uint32_t bits = 0;
@@ -39,11 +38,6 @@ void AppendU32Be(uint32_t value, std::vector<uint8_t>* out) {
   out->push_back(uint8_t(value >> 16));
   out->push_back(uint8_t(value >> 8));
   out->push_back(uint8_t(value));
-}
-
-uint32_t DecodeU32Be(const std::vector<uint8_t>& bytes, size_t at) {
-  return (uint32_t(bytes[at]) << 24) | (uint32_t(bytes[at + 1]) << 16) |
-         (uint32_t(bytes[at + 2]) << 8) | bytes[at + 3];
 }
 
 std::vector<uint8_t> EncodeU32Be(uint32_t value) {
@@ -88,15 +82,9 @@ void FillPawnFields(const uint8_t* base, uint32_t pawn, coop_leash::LeashPc* out
   out->z = LoadFloat(base, pawn + kActorLocation + 8);
 }
 
-bool PlacePawn(const PPCContext& ctx, uint8_t* base, uint32_t pawn, uint32_t fn, float x, float y,
+bool PlacePawn(const PPCContext& ctx, uint8_t* base, uint32_t pawn, float x, float y,
                float z) {
-  std::vector<uint8_t> out;
-  if (!guest_call::ProcessEventWithParms(ctx, base, pawn, fn, EncodeVectorBe(x, y, z), &out,
-                                         kSetLocationOutBytes)) {
-    return false;
-  }
-  if (out.size() < kSetLocationOutBytes) return false;
-  return DecodeU32Be(out, kSetLocationReturnOffset) != 0;
+  return guest_call::SetActorLocation(ctx, base, pawn, x, y, z);
 }
 
 void SetFalling(const PPCContext& ctx, uint8_t* base, uint32_t pawn) {
@@ -146,6 +134,19 @@ coop_leash::LeashPc ReadLeashPc(const uint8_t* base, uint32_t pc) {
   out.pawn = guest::LoadU32(base, pc + kControllerPawn);
   out.riding = ReadRiding(base, out.pawn);
   if (out.pawn != 0) FillPawnFields(base, out.pawn, &out);
+  if (out.pawn != 0) {
+    if (dev_commands::ClassChainHas(base, dev_commands::kGameGlobals, out.pawn, "GearVehicle")) {
+      out.ride = out.pawn;
+    } else if (dev_commands::ClassChainHas(base, dev_commands::kGameGlobals, out.pawn,
+                                           "GearWeaponPawn")) {
+      out.ride = guest::LoadU32(base, out.pawn + kWeaponPawnVehicle);
+    }
+    if (out.ride != 0) {
+      out.ride_class = dev_commands::ClassName(base, dev_commands::kGameGlobals, out.ride);
+    }
+  }
+  out.stranded = out.pawn == 0 &&
+                 dev_commands::StateName(base, dev_commands::kGameGlobals, pc) == "PlayerDriving";
   return out;
 }
 
@@ -182,15 +183,9 @@ bool IsNear(const uint8_t* base, uint32_t pawn, float x, float y, float z, float
   return close;
 }
 
-uint32_t FindSetLocation(const PPCContext& ctx, uint8_t* base, uint32_t pawn) {
-  static std::optional<uint64_t> name = guest_call::MakeName(ctx, base, "SetLocation", false);
-  if (!name.has_value()) return 0;
-  return guest_call::FindFunction(ctx, base, pawn, *name);
-}
-
-bool PlaceAt(const PPCContext& ctx, uint8_t* base, uint32_t place_fn, uint32_t mover_pc,
-             uint32_t mover_pawn, float x, float y, float z) {
-  if (!PlacePawn(ctx, base, mover_pawn, place_fn, x, y, z)) return false;
+bool PlaceAt(const PPCContext& ctx, uint8_t* base, uint32_t mover_pc, uint32_t mover_pawn,
+             float x, float y, float z) {
+  if (!PlacePawn(ctx, base, mover_pawn, x, y, z)) return false;
   SetFalling(ctx, base, mover_pawn);
   SendClientLocation(ctx, base, mover_pc, mover_pawn, x, y, z);
   return true;

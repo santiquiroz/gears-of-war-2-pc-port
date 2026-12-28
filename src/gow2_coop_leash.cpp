@@ -79,7 +79,7 @@ void InitSettings(LeashSettings* settings) {
               settings->distance, settings->seconds, coop_leash::kFellBelowHeroes,
               coop_leash::kHeroFallSeconds);
   if (coop_tanks::Enabled()) {
-    REXLOG_INFO("COOPTANK on: players 3+ get their own Centaur in the tank sections");
+    REXLOG_INFO("COOPTANK on: players 3+ get their own Centaur or Reaver in the vehicle sections");
   } else {
     REXLOG_INFO("COOPTANK off");
   }
@@ -223,23 +223,19 @@ bool TrySpotPull(const PPCContext& ctx, uint8_t* base, const coop_leash::PullOrd
 }
 
 bool TryPlaceAt(const PPCContext& ctx, uint8_t* base, const coop_leash::PullOrder& order,
-                uint32_t place_fn, float dx, float dy, int fell_below) {
+                float dx, float dy, int fell_below) {
   const float x = order.anchor_x + dx;
   const float y = order.anchor_y + dy;
   const float z = order.anchor_z + coop_leash::kFallbackRaiseZ;
-  if (!coop_pull::PlaceAt(ctx, base, place_fn, order.extra_pc, order.extra_pawn, x, y, z)) {
-    return false;
-  }
+  if (!coop_pull::PlaceAt(ctx, base, order.extra_pc, order.extra_pawn, x, y, z)) return false;
   LogFallbackPull(base, order, dx, dy, fell_below);
   return true;
 }
 
 bool TryFallbackPull(const PPCContext& ctx, uint8_t* base, const coop_leash::PullOrder& order,
                      int fell_below) {
-  const uint32_t place_fn = coop_pull::FindSetLocation(ctx, base, order.extra_pawn);
-  if (place_fn == 0) return false;
   for (const auto [dx, dy] : coop_leash::FallbackOffsets()) {
-    if (TryPlaceAt(ctx, base, order, place_fn, dx, dy, fell_below)) return true;
+    if (TryPlaceAt(ctx, base, order, dx, dy, fell_below)) return true;
   }
   return false;
 }
@@ -296,6 +292,76 @@ void ApplyGodOrders(uint8_t* base, const std::vector<coop_leash::LeashPc>& pcs,
   ApplyRevokes(base, orders);
 }
 
+uint32_t GuardedGameInfo(const uint8_t* base) {
+  uint32_t game = 0;
+  auto read = [&] {
+    const uint32_t world_info = dev_commands::WorldInfoOf(base, dev_commands::kGameGlobals);
+    if (world_info == 0) return;
+    game = guest::LoadU32(base, world_info + 836);
+  };
+  if (!guest_call::Guarded(read)) return 0;
+  return game;
+}
+
+std::vector<uint8_t> RestartParms(uint32_t pc) {
+  return {uint8_t(pc >> 24), uint8_t(pc >> 16), uint8_t(pc >> 8), uint8_t(pc)};
+}
+
+void RestartOne(const PPCContext& ctx, uint8_t* base, uint32_t game, uint32_t pc) {
+  bool missing_name = false;
+  bool missing_fn = false;
+  bool restarted = false;
+  auto restart = [&] {
+    static std::optional<uint64_t> name = guest_call::MakeName(ctx, base, "RestartPlayer", false);
+    if (!name.has_value()) {
+      missing_name = true;
+      return;
+    }
+    const uint32_t fn = guest_call::FindFunction(ctx, base, game, *name);
+    if (fn == 0) {
+      missing_fn = true;
+      return;
+    }
+    restarted = guest_call::ProcessEventWithParms(ctx, base, game, fn, RestartParms(pc), nullptr, 0);
+  };
+  if (!guest_call::Guarded(restart)) {
+    REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (guest call fault)",
+                PcName(base, pc));
+    return;
+  }
+  if (missing_name) {
+    REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (no RestartPlayer name)",
+                PcName(base, pc));
+    return;
+  }
+  if (missing_fn) {
+    REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (no RestartPlayer)",
+                PcName(base, pc));
+    return;
+  }
+  if (!restarted) {
+    REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (RestartPlayer failed)",
+                PcName(base, pc));
+    return;
+  }
+  REXLOG_INFO("COOPLEASH {}: no body while driving; restarted", PcName(base, pc));
+}
+
+void ApplyRestarts(const PPCContext& ctx, uint8_t* base,
+                   const std::vector<coop_leash::LeashPc>& pcs,
+                   std::map<uint32_t, int>* stranded_seconds) {
+  if (stranded_seconds == nullptr) return;
+  const uint32_t game = GuardedGameInfo(base);
+  for (uint32_t pc : coop_leash::PlanRestarts(pcs, stranded_seconds)) {
+    if (game == 0) {
+      REXLOG_WARN("COOPLEASH {}: could not restart bodiless driver (no game)",
+                  PcName(base, pc));
+      continue;
+    }
+    RestartOne(ctx, base, game, pc);
+  }
+}
+
 void LeashTick(const PPCContext& ctx, uint8_t* base) {
   LeashSettings& settings = TheSettings();
   InitSettings(&settings);
@@ -304,12 +370,14 @@ void LeashTick(const PPCContext& ctx, uint8_t* base) {
   const std::optional<std::vector<coop_leash::LeashPc>> snapshot = GuardedSnapshot(base);
   if (!snapshot.has_value()) return;
   static coop_leash::LeashState state;
+  static std::map<uint32_t, int> stranded_seconds;
   const coop_leash::LeashConfig config{settings.distance, settings.seconds};
   const std::vector<coop_leash::PullOrder> orders =
       coop_leash::PlanPulls(*snapshot, config, &state);
   for (const coop_leash::PullOrder& order : orders) {
     PullExtra(ctx, base, order, FellDepth(*snapshot, order));
   }
+  ApplyRestarts(ctx, base, *snapshot, &stranded_seconds);
   if (coop_tanks::Enabled()) coop_tanks::Tick(ctx, base, *snapshot, config);
   const coop_leash::GodOrders god = coop_leash::PlanGodMode(*snapshot, &state.god_granted);
   ApplyGodOrders(base, *snapshot, god);

@@ -239,6 +239,10 @@ inventory, every preset value, scope of verification, and the bundle size rule.
 | Key bindings | opens the page below | | now | all |
 | Controller layout | info | in the game's own Options | now | all |
 
+`gow2_mouse_turrets` (on by default, `gow2.toml` only, needs a restart) turns turrets and vehicles
+with the mouse like the view on foot: it drops the console turn clamp, unslows mounted guns, and lets
+pushing the mouse against a Reaver's view limit look behind like the stick does.
+
 The Key bindings page holds one row per action (`keybind_*`, 24 rows).
 Accept, then press the new key. Default restores the original keys. Open it
 with F10 during a level: a new key works as soon as the menu closes. The game
