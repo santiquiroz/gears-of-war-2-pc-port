@@ -1,0 +1,117 @@
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 26b09d4..e3a46de 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -1056,6 +1056,102 @@ bool CompileGlslToSpirvInternal(EShLanguage stage, std::string_view source,
+   return true;
+ }
+ 
++constexpr bool IsAdreno650ProprietaryDriver(uint32_t vendor_id, std::string_view device_name,
++                                           VkDriverId driver_id, uint32_t driver_version) {
++  if (vendor_id != 0x5143) {
++    return false;
++  }
++  if (device_name != "Adreno (TM) 650" && device_name != "Adreno 650") {
++    return false;
++  }
++  if (driver_id == VkDriverId(0)) {
++    return driver_version == 0x801F6000;
++  }
++  return driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
++}
++
++constexpr bool ShouldDisableAdreno650WholeBlockUploads(
++    bool is_android, uint32_t binding_count, uint32_t vendor_id, std::string_view device_name,
++    VkDriverId driver_id, uint32_t driver_version, rex::cvar::Source source) {
++  if (!is_android || binding_count != 1) {
++    return false;
++  }
++  if (source == rex::cvar::Source::kConfig || source == rex::cvar::Source::kEnvironment ||
++      source == rex::cvar::Source::kCommandLine) {
++    return false;
++  }
++  return IsAdreno650ProprietaryDriver(vendor_id, device_name, driver_id, driver_version);
++}
++
++constexpr bool TestAdreno650UploadPolicy() {
++  using Source = rex::cvar::Source;
++  struct DeviceCase {
++    uint32_t vendor;
++    std::string_view name;
++    VkDriverId driver;
++    uint32_t version;
++    bool disable;
++  };
++  constexpr DeviceCase devices[] = {
++      {0x5143, "Adreno (TM) 650", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, true},
++      {0x5143, "Adreno 650", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, true},
++      {0x5143, "Adreno 650", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 1, true},
++      {0x5143, "Adreno (TM) 650", VkDriverId(0), 0x801F6000, true},
++      {0x5143, "Adreno 650", VkDriverId(0), 0x801F6000, true},
++      {0x5143, "Adreno 650", VkDriverId(0), 0x801F6001, false},
++      {0x5143, "Adreno 650", VkDriverId(0), 0, false},
++      {0x5143, "Adreno 650", VK_DRIVER_ID_MESA_TURNIP, 0x801F6000, false},
++      {0x5143, "Adreno 650", VK_DRIVER_ID_AMD_PROPRIETARY, 0x801F6000, false},
++      {0x13B5, "Adreno 650", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x13B5, "Adreno 650", VkDriverId(0), 0x801F6000, false},
++      {0x5143, "Adreno 640", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x5143, "Adreno 660", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x5143, "Adreno 740", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x5143, "Adreno (TM) 830", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x5143, "Adreno 650 ", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x5143, "Adreno (TM) 650X", VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x801F6000, false},
++      {0x5143, "", VkDriverId(0), 0x801F6000, false},
++  };
++  constexpr Source sources[] = {Source::kDefault, Source::kRuntime, Source::kConfig,
++                                Source::kEnvironment, Source::kCommandLine};
++  for (const auto& device : devices) {
++    for (bool android : {false, true}) {
++      for (uint32_t bindings : {0u, 1u, 2u, 4u}) {
++        for (Source source : sources) {
++          const bool expected = device.disable && android && bindings == 1 &&
++                                (source == Source::kDefault || source == Source::kRuntime);
++          if (ShouldDisableAdreno650WholeBlockUploads(android, bindings, device.vendor, device.name,
++                                                     device.driver, device.version, source) != expected) {
++            return false;
++          }
++        }
++      }
++    }
++  }
++  return true;
++}
++
++static_assert(ShouldDisableAdreno650WholeBlockUploads(
++    true, 1, 0x5143, "Adreno (TM) 650", VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
++    0x801F6000, rex::cvar::Source::kDefault), "issue #67: disable uploads with one binding");
++static_assert(TestAdreno650UploadPolicy());
++
++#if REX_PLATFORM_ANDROID
++void UseSafeUploadsForAdreno650(
++    uint32_t binding_count, const ui::vulkan::VulkanDevice::Properties& properties) {
++  if (!ShouldDisableAdreno650WholeBlockUploads(
++          true, binding_count, properties.vendorID, properties.deviceName,
++          properties.driverID, properties.driverVersion,
++          rex::cvar::GetFlagSource("gpu_upload_whole_blocks"))) {
++    return;
++  }
++  rex::cvar::SetFlagByName("gpu_upload_whole_blocks", "false");
++  REXGPU_INFO(
++      "Android Adreno 650: gpu_upload_whole_blocks -> false (issue #67: proprietary driver "
++      "hang with one shared memory binding; set it in the config to change)");
++}
++#endif
++
+ // Several shared memory bindings (maxStorageBufferRange < 512 MB): issue #51 measured stale vertex data there with
+ // the faster coherence settings, so the safe ones are used unless the player chose otherwise.
+ void UseSafeCoherenceForSplitSharedMemory(uint32_t binding_count,
+@@ -1453,6 +1549,9 @@ bool VulkanCommandProcessor::SetupContext() {
+   uint32_t shared_memory_binding_count = UINT32_C(1) << shared_memory_binding_count_log2;
+   UseSafeCoherenceForSplitSharedMemory(shared_memory_binding_count,
+                                        device_properties.maxStorageBufferRange);
++#if REX_PLATFORM_ANDROID
++  UseSafeUploadsForAdreno650(shared_memory_binding_count, device_properties);
++#endif
+ 
+   uint32_t draw_resolution_scale_x, draw_resolution_scale_y;
+   bool draw_resolution_scale_not_clamped =
