@@ -1264,6 +1264,19 @@ void TestStackCombinedDiffersOnOneState() {
          "stack combined differs on one state");
 }
 
+void TestResolveCoopPlayerCount() {
+  Expect(ResolveCoopPlayerCount(2, 4u, true) == 4, "split4 2/4 active is 4");
+  Expect(ResolveCoopPlayerCount(2, 3u, true) == 3, "split4 2/3 active is 3");
+  Expect(ResolveCoopPlayerCount(2, 4u, false) == 2, "split4 2/4 inactive keeps 2");
+  Expect(ResolveCoopPlayerCount(2, 3u, false) == 2, "split4 2/3 failed keeps 2");
+  Expect(ResolveCoopPlayerCount(8, 4u, true) == 8, "split4 8/4 active keeps 8");
+  Expect(ResolveCoopPlayerCount(2, 1u, true) == 2, "split4 2/1 active keeps 2");
+  Expect(ResolveCoopPlayerCount(2, 2u, true) == 2, "split4 2/2 active keeps 2");
+  Expect(ResolveCoopPlayerCount(2, 0u, true) == 2, "split4 local 0 does not raise");
+  Expect(ResolveCoopPlayerCount(2, 5u, true) == 2, "split4 local 5 does not raise");
+  Expect(ResolveCoopPlayerCount(8, 4u, false) == 8, "split4 8/4 inactive keeps 8");
+}
+
 // The default stack at 8 and 10 players (docs/COOP_STAGE3_PLAN.md section 5 step 2).
 void TestStackCombinedAtLargeCounts() {
   Expect(GroupHash(CoopStage1Group(false), 8) == 0x60bb547961baa4f7ull, "stage1 hash at 8");
@@ -1292,6 +1305,7 @@ int main() {
   TestRealGroupApplies();
   TestRealGroupAppliesAtLargeCounts();
   TestStackCombinedAtLargeCounts();
+  TestResolveCoopPlayerCount();
   TestSecondApplyIsAlreadyApplied();
   TestWrongOldByteSkipsWholeGroup();
   TestWrongNumSkips();

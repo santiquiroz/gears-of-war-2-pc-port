@@ -37,8 +37,6 @@ REXCVAR_DEFINE_DOUBLE(gow2_coop_leash_distance, 4000.0, "Coop",
                       "Distance in game units beyond which a player 3+ counts as left behind");
 REXCVAR_DEFINE_INT32(gow2_coop_leash_seconds, 8, "Coop",
                      "Seconds a player 3+ must stay left behind before the leash moves him");
-REXCVAR_DECLARE(int32_t, gow2_coop_players);
-
 namespace rex::glue {
 namespace {
 
@@ -46,7 +44,6 @@ using coop_pull::kActorLocation;
 using coop_pull::LoadFloat;
 using coop_pull::PcName;
 
-constexpr int kMinLeashPlayers = 3;
 constexpr auto kLeashPeriod = std::chrono::seconds(1);
 
 struct LeashSettings {
@@ -65,7 +62,6 @@ void InitSettings(LeashSettings* settings) {
   if (settings->ready) return;
   settings->ready = true;
   if (!REXCVAR_GET(gow2_coop_leash)) return;
-  if (REXCVAR_GET(gow2_coop_players) < kMinLeashPlayers) return;
   if (!script_patch::CoopStage1Applied()) {
     REXLOG_INFO("COOPLEASH off (the coop group was not applied)");
     return;

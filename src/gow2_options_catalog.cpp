@@ -1400,11 +1400,15 @@ void AddMultiplayer(std::vector<Setting>& out) {
       .label_es = "Jugadores en pantalla dividida",
       .help_en =
           "Local players signed in for split-screen campaign co-op (Co-op Campaign > Split-screen): two at "
-          "most, the game's own limit. The second player needs a controller. Applies on the next start.",
+          "most, four with Four-player split-screen on (the start clamps the rest). Each extra player needs "
+          "a controller. Three or four alone never turn System Link on; spawn patches use the larger of "
+          "Co-op players and this number only when the four-player group applies. Applies on the next start.",
       .help_es =
           "Jugadores locales para la campaña cooperativa en pantalla dividida (Campaña cooperativa > "
-          "Pantalla dividida): dos como máximo, el límite del juego. El segundo jugador necesita un mando. "
-          "Se aplica al reiniciar.",
+          "Pantalla dividida): dos como máximo, cuatro con Pantalla dividida para cuatro jugadores activado "
+          "(el arranque recorta el resto). Cada jugador extra necesita un mando. Tres o cuatro por sí solos "
+          "nunca activan System Link; los parches de aparición usan el mayor entre Jugadores en co-op y este "
+          "número solo cuando el grupo de cuatro jugadores se aplica. Se aplica al reiniciar.",
       .choices = {
           C("1", "1"),
           C("2", "2"),
@@ -1421,12 +1425,16 @@ void AddMultiplayer(std::vector<Setting>& out) {
       .label_es = "Pantalla dividida para cuatro jugadores (experimental)",
       .help_en =
           "Lifts the game's two signed-in player limit for split-screen (issue #35) so Split-screen "
-          "players can be 3 or 4. Experimental: HUD and spawning for players 3 and 4 may misbehave. "
+          "players can be 3 or 4. When its group applies, spawn patches use the larger of Co-op players "
+          "and that local count; otherwise Co-op players stays, and it never turns System Link on by "
+          "itself. Experimental: HUD and spawning for players 3 and 4 may misbehave. "
           "Applies on the next start.",
       .help_es =
           "Levanta el límite del juego de dos jugadores en pantalla dividida (issue #35) para poder "
-          "elegir 3 o 4 en Jugadores en pantalla dividida. Experimental: el HUD y la aparición de los "
-          "jugadores 3 y 4 pueden fallar. Se aplica al reiniciar."});
+          "elegir 3 o 4 en Jugadores en pantalla dividida. Cuando su grupo se aplica, los parches de "
+          "aparición usan el mayor entre Jugadores en co-op y esa cuenta local; si no, se conserva "
+          "Jugadores en co-op, y nunca activa System Link por sí solo. Experimental: el HUD y la aparición "
+          "de los jugadores 3 y 4 pueden fallar. Se aplica al reiniciar."});
   out.push_back(Setting{
       .id = "input_pad_first_user",
       .tab = Tab::kMultiplayer,

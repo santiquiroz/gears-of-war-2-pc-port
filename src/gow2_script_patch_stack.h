@@ -22,6 +22,9 @@ std::string FormatGroupHash(uint64_t set_hash);
 // wire; host-only settings and the player count stay out on purpose.
 std::string WireText(std::string_view coop_client_state);
 
+// Effective co-op count: max(requested cap, local 3-4) only when Split4 applied.
+int ResolveCoopPlayerCount(int coop_players, uint32_t local_users, bool split4_applied);
+
 std::string StackText(int players, const std::vector<StackEntry>& entries);
 
 uint64_t StackHash(std::string_view text);
