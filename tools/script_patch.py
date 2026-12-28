@@ -172,11 +172,25 @@ ROWS = {
         Ref("GearGame.GearGameUISceneClient.SynchronizePlayers", "Function"), 611,
         checks=(Check(0x00, b"\x49\x00\x03\x2C"), Check(0x05, b"\x15\x49\x00")),
         byte_edits=(ByteEdit(0x04, 0x02, 4),)),
+    "MT-1": ScriptRow("MT-1", "PlayerInput.RawJoyLookRight -> PlayerInput.aTurn in both view-limit checks (the mouse counts as pushing too)",
+        Ref("GearGame.GearPC.PlayerDriving.ProcessViewRotation", "Function"), 1590,
+        checks=(Check(0x0483, b"\x19\x01"), Check(0x0489, b"\x00\x05\x00\x04\x01"),
+                Check(0x0492, b"\x1E\xBD\xCC\xCC\xCD\x16"), Check(0x052A, b"\x19\x01"),
+                Check(0x0530, b"\x00\x05\x00\x04\x01"), Check(0x0539, b"\x1E\x3D\xCC\xCC\xCD\x16")),
+        operands=(Operand(0x0485, Ref("Engine.PlayerController.PlayerInput", "ObjectProperty")),
+                  Operand(0x052C, Ref("Engine.PlayerController.PlayerInput", "ObjectProperty"))),
+        operand_edits=(OperandEdit(0x048E, Ref("Engine.PlayerInput.RawJoyLookRight", "FloatProperty"), Ref("Engine.PlayerInput.aTurn", "FloatProperty")),
+                       OperandEdit(0x0535, Ref("Engine.PlayerInput.RawJoyLookRight", "FloatProperty"), Ref("Engine.PlayerInput.aTurn", "FloatProperty")))),
 }
 
 def split4_rows():
     # Rows of the "split4" group (issue #35), behind gow2_split4.
     return [ROWS[k] for k in ("SP4-1", "SP4-2", "SP4-3", "SP4-4")]
+
+
+def mouse_turret_rows():
+    # Rows of the "mouse-turrets" group, behind gow2_mouse_turrets.
+    return [ROWS["MT-1"]]
 
 
 def coop_stage1_rows(marcus_clones=False):
@@ -416,7 +430,7 @@ def group_lines(plan):
     return lines
 
 
-ROW_ORDER = ("S1-1", "S1-2", "S1-3", "S1-4", "S1-5", "S1-6", "D-1", "SP4-1", "SP4-2", "SP4-3", "SP4-4")
+ROW_ORDER = ("S1-1", "S1-2", "S1-3", "S1-4", "S1-5", "S1-6", "D-1", "SP4-1", "SP4-2", "SP4-3", "SP4-4", "MT-1")
 
 
 def _ref_cpp(ref):
@@ -551,6 +565,13 @@ def render_cpp():
         "  return {",
         '      .name = "split4",',
         "      .scripts = {RowSP4_1(), RowSP4_2(), RowSP4_3(), RowSP4_4()},",
+        "  };",
+        "}",
+        "",
+        "PatchGroup MouseTurretGroup() {",
+        "  return {",
+        '      .name = "mouse-turrets",',
+        "      .scripts = {RowMT_1()},",
         "  };",
         "}",
         "",
@@ -697,7 +718,7 @@ def _check_default_row(model, entry):
     return True
 
 
-GROUP_TITLES = ("coop", "coop with D-1 (gow2_coop_marcus_clones), its other rows as above", "split4 (gow2_split4)")
+GROUP_TITLES = ("coop", "coop with D-1 (gow2_coop_marcus_clones), its other rows as above", "split4 (gow2_split4)", "mouse-turrets (gow2_mouse_turrets)")
 
 
 def check_package(pkg_dir, players):
@@ -714,7 +735,8 @@ def check_package(pkg_dir, players):
     try:
         plans = [plan_group(model, coop_stage1_rows(False), players),
                  plan_group(model, coop_stage1_rows(True), players),
-                 plan_group(model, split4_rows(), 4)]
+                 plan_group(model, split4_rows(), 4),
+                 plan_group(model, mouse_turret_rows(), 1)]
     except PatchSkip as e:
         print(f"SKIP {e.row}: {e.reason}")
         return 1

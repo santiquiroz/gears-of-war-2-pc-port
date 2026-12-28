@@ -33,6 +33,9 @@ struct LeashPc {
   float x = 0, y = 0, z = 0;
   bool god = false;
   bool riding = false;
+  uint32_t ride = 0;
+  std::string ride_class;
+  bool stranded = false;
 };
 
 enum class PullReason { kFar, kOverlap, kFell, kHeroFell };
@@ -88,7 +91,9 @@ GodOrders PlanGodMode(const std::vector<LeashPc>& pcs, std::set<uint32_t>* grant
 std::vector<std::pair<float, float>> FallbackOffsets();
 
 constexpr std::string_view kTankClass = "Vehicle_Centaur";
+constexpr std::string_view kReaverClass = "Vehicle_RideReaver";
 constexpr int kTankRetrySeconds = 5;
+constexpr int kStrandedSeconds = 3;
 
 struct TankState {
   std::map<uint32_t, uint32_t> tanks;
@@ -107,8 +112,11 @@ struct TankOrder {
 };
 
 const LeashPc* FindTankDriver(const std::vector<LeashPc>& pcs);
+bool DrivesOwnTank(const LeashPc& extra, const TankState& state);
 std::vector<TankOrder> PlanTanks(const std::vector<LeashPc>& pcs, const LeashConfig& config,
                                  TankState* state);
 void NoteTankFailure(uint32_t extra_pc, TankState* state);
+std::vector<uint32_t> PlanRestarts(const std::vector<LeashPc>& pcs,
+                                   std::map<uint32_t, int>* stranded_seconds);
 
 }  // namespace rex::glue::coop_leash

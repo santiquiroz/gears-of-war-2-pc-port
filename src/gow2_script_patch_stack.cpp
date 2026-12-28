@@ -14,7 +14,7 @@ std::string FormatGroupHash(uint64_t set_hash) {
 }
 
 std::string WireText(std::string_view coop_client_state) {
-  return std::string("wire=2 coop-client=") + std::string(coop_client_state);
+  return std::string("wire=3 coop-client=") + std::string(coop_client_state);
 }
 
 std::string StackText(int players, const std::vector<StackEntry>& entries) {

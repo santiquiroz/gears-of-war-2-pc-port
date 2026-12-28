@@ -6,7 +6,7 @@ network or over the internet.
 ## What you need
 
 - Every player runs the same release, v0.1.2. It contains the Stage 2 co-op work and the codegen fix d074c0d. `gow2_coop_players` and the co-op settings do not need to match: the host's settings apply to everyone.
-- With `gow2_coop_players` 3 or more, v0.1.2 adds a beacon gate (`net_beacon_gate`, default true): every peer announces its co-op hash with each System Link search and answer, and campaigns whose hash differs stay hidden (the friend sees NO CAMPAIGNS FOUND). Since v0.4.8 every peer announces the hash whatever `gow2_coop_players` says, two-player games included. Before v0.4.8, with 2 players there was no check: a v0.1.1 peer finds and joins a v0.1.2 host without any warning, but it lacks d074c0d and is expected to crash about 0.5 s after the chapter 2 -> 3 map commit ("[FATAL] Call to invalid or unregistered function at guest address 0x82ADBEF0"), even in two-player co-op [I].
+- v0.1.2 adds a beacon gate (`net_beacon_gate`, default true): every peer announces its co-op hash with each System Link search and answer, and campaigns whose hash differs stay hidden (the friend sees NO CAMPAIGNS FOUND). The gate applies whatever `gow2_coop_players` says, two-player games included. The wire text is `wire=3` (was `wire=2`), so older builds stay hidden even with the same settings; the hash still covers only the coop-client rows every peer runs, never the player count or host-only settings. Before v0.4.8, with 2 players there was no check: a v0.1.1 peer finds and joins a v0.1.2 host without any warning, but it lacks d074c0d and is expected to crash about 0.5 s after the chapter 2 -> 3 map commit ("[FATAL] Call to invalid or unregistered function at guest address 0x82ADBEF0"), even in two-player co-op [I].
 - Every player turns System Link on with `net_link_active = true`. It is off
   by default (patch 0010): a solo game shows an unplugged cable and answers
   nobody on the network. `gow2_coop_players` 3 or more turns it on by
@@ -23,17 +23,18 @@ network or over the internet.
 The host sets `gow2_coop_players=4` (the defaults for the rest are fine). On PC pass `--gow2_coop_players=4`;
 on Android put `gow2_coop_players = 4` in `gow2.toml`.
 
-With 3 or more players the beacon gate applies: every peer announces its co-op
-hash with each System Link search and answer, and campaigns whose hash differs
-stay hidden. The friend sees NO CAMPAIGNS FOUND; the host log says
+The beacon gate applies at any player count, two-player games included:
+every peer announces its co-op hash with each System Link search and answer,
+and campaigns whose hash differs stay hidden. The friend sees NO CAMPAIGNS
+FOUND; the host log says
 `[netlink] beacon from <address> dropped: no co-op hello (ours <hash>)` or
 `... dropped: co-op hash <theirs> differs from ours <ours>`, and the friend log
 may say `[netlink] co-op hash from <address> is <theirs>, ours is <ours>:
-different build or co-op settings; its campaigns stay hidden`. A host at 2 has
-no gate.
+different build or co-op settings; its campaigns stay hidden`. A host at 2 is
+gated too: a `wire=2` peer never lists a `wire=3` campaign.
 The gate holds over the internet, where the host answers only the peers whose
 search it accepted. On one LAN the host also answers with a broadcast, so a copy
-without a co-op hash (v0.1.1, or `gow2_coop_players=2`) can still list a 4-player
+without a co-op hash (v0.1.1) can still list a 4-player
 host while another player's search is running [I]. Check the hashes anyway.
 
 ### Pre-session check
@@ -77,6 +78,9 @@ settings.
   because the fail-closed fault handling of these patches exists only on
   Windows).
 - While Marcus or Dom rides a vehicle, players 3+ on foot cannot be hurt.
+  In the Ride-Reaver section each player 3+ gets his own Reaver escort flying
+  in formation with the heroes' (see [COOP_N_PLAYERS.md](COOP_N_PLAYERS.md));
+  Reaver positions are not replicated, so every peer needs the same build.
 
 ### Not tried yet
 

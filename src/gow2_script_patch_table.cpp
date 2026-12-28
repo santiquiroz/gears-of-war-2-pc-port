@@ -253,6 +253,31 @@ ScriptRow RowSP4_4() {
   };
 }
 
+// PlayerInput.RawJoyLookRight -> PlayerInput.aTurn in both view-limit checks (the mouse counts as pushing too)
+ScriptRow RowMT_1() {
+  return {
+      .id = "MT-1",
+      .function = {"GearGame.GearPC.PlayerDriving.ProcessViewRotation", "Function"},
+      .script_size = 1590,
+      .checks = {
+          {0x0483, {0x19, 0x01}},
+          {0x0489, {0x00, 0x05, 0x00, 0x04, 0x01}},
+          {0x0492, {0x1E, 0xBD, 0xCC, 0xCC, 0xCD, 0x16}},
+          {0x052A, {0x19, 0x01}},
+          {0x0530, {0x00, 0x05, 0x00, 0x04, 0x01}},
+          {0x0539, {0x1E, 0x3D, 0xCC, 0xCC, 0xCD, 0x16}},
+      },
+      .operands = {
+          {0x0485, {"Engine.PlayerController.PlayerInput", "ObjectProperty"}},
+          {0x052C, {"Engine.PlayerController.PlayerInput", "ObjectProperty"}},
+      },
+      .operand_edits = {
+          {0x048E, {"Engine.PlayerInput.RawJoyLookRight", "FloatProperty"}, {"Engine.PlayerInput.aTurn", "FloatProperty"}},
+          {0x0535, {"Engine.PlayerInput.RawJoyLookRight", "FloatProperty"}, {"Engine.PlayerInput.aTurn", "FloatProperty"}},
+      },
+  };
+}
+
 }  // namespace
 
 PatchGroup CoopStage1Group(bool marcus_clones) {
@@ -267,6 +292,13 @@ PatchGroup Split4Group() {
   return {
       .name = "split4",
       .scripts = {RowSP4_1(), RowSP4_2(), RowSP4_3(), RowSP4_4()},
+  };
+}
+
+PatchGroup MouseTurretGroup() {
+  return {
+      .name = "mouse-turrets",
+      .scripts = {RowMT_1()},
   };
 }
 
