@@ -42,6 +42,14 @@ The placeholder `libgow2shell.so` (`app/src/main/cpp`) opens an SDL3 window with
 GPU, its driver, the Vulkan features and extensions the port cares about to logcat (tag
 `Gow2Shell`) and clears the screen to a solid dark red.
 
+Compatibility (#67): POCO F3 / Adreno 650 with Qualcomm driver `0x801F6000` hung in
+0.4.23 with `gpu_upload_whole_blocks=true`; disabling it allowed level entry even
+with one 512 MiB binding. SDK patch 0124 defaults this flag to false only with one
+binding, vendor `0x5143`, exact name `Adreno (TM) 650` or `Adreno 650`, and the
+Qualcomm proprietary driver ID (if no ID is available, version `0x801F6000` is
+required). Config, environment and CLI choices still take precedence. It does not
+change `clear_memory_page_state`, Turnip, other GPUs, or #51's split-binding policy.
+
 ## Requirements
 
 - JDK 17.
